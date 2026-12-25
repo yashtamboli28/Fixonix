@@ -1,6 +1,6 @@
-# Fixora — Local Electronics Repair Technician Marketplace
+# FIXONIX — Doorstep Electronics Repair Marketplace
 
-Fixora is a full-stack two-sided local electronics repair marketplace connecting Indian households and professionals with nearby mobile phone and laptop repair technicians.
+FIXONIX is a full-stack two-sided local electronics repair marketplace connecting Indian households and professionals with nearby mobile phone and laptop repair technicians.
 
 ---
 

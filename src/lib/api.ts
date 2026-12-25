@@ -1,4 +1,5 @@
 import { auth } from './firebase';
+import { supabase as primarySupabase } from '../supabaseClient';
 import {
   fetchApprovedTechniciansFromSupabase,
   fetchCategoriesFromSupabase,
@@ -21,6 +22,10 @@ export function getOtpSessionToken(): string | null {
 export async function getBearerToken(): Promise<string | null> {
   if (inMemoryOtpSessionToken) {
     return inMemoryOtpSessionToken;
+  }
+  const { data: primarySession } = await primarySupabase.auth.getSession();
+  if (primarySession?.session?.access_token) {
+    return primarySession.session.access_token;
   }
   if (isSupabaseClientConfigured && supabase) {
     const { data } = await supabase.auth.getSession();

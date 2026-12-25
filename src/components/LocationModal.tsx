@@ -117,8 +117,16 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     e.preventDefault();
     setError(null);
 
-    if (!locality.trim() || !city.trim() || !/^\d{6}$/.test(pincode.trim())) {
-      setError('Please enter your area/locality, city, and a valid 6-digit Indian pincode.');
+    if (
+      !locality.trim() ||
+      !city.trim() ||
+      !stateName.trim() ||
+      !fullAddress.trim() ||
+      !/^\d{6}$/.test(pincode.trim())
+    ) {
+      setError(
+        'Please complete all required fields including state, full address, and a valid 6-digit Indian pincode.'
+      );
       return;
     }
 
@@ -135,7 +143,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         await apiRequest('/api/customer/addresses', {
           method: 'POST',
           body: JSON.stringify({
-            fullAddress: fullAddress.trim() || `${locality.trim()}, ${city.trim()}`,
+            fullAddress: fullAddress.trim(),
             locality: locality.trim(),
             city: city.trim(),
             state: stateName.trim(),
@@ -166,17 +174,17 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#060F21]/70 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white rounded-xl max-w-lg w-full p-6 border border-slate-200 shadow-lg">
-        <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="bg-white rounded-2xl max-w-lg w-full p-6 border border-[#DDE5F0] shadow-xl">
+        <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#DDE5F0]">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Allow location access to discover repair technicians near you.
+            <h2 className="text-lg font-bold text-[#0A1733]">
+              Set your location to discover trusted repair technicians near you.
             </h2>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-[#5A6A85] mt-1">
               Your exact street address is kept private and never displayed publicly.
             </p>
           </div>
@@ -184,14 +192,14 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close location setup"
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-[#5A6A85] hover:bg-[#F3F6FB] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {error && (
-          <div className="mt-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+          <div className="mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
             {error}
           </div>
         )}
@@ -202,15 +210,15 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               type="button"
               disabled={gpsLoading}
               onClick={handleUseCurrentLocation}
-              className="w-full flex items-center justify-between p-4 rounded-xl border border-emerald-600 bg-emerald-50/60 hover:bg-emerald-50 text-left transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full flex items-center justify-between p-4 rounded-xl border border-[#2B74FF] bg-[#EAF1FF]/70 hover:bg-[#EAF1FF] text-left transition-colors cursor-pointer disabled:opacity-60"
             >
               <div className="flex items-center gap-3">
-                <LocateFixed className="w-5 h-5 text-emerald-700 shrink-0" />
+                <LocateFixed className="w-5 h-5 text-[#2B74FF] shrink-0" />
                 <div>
-                  <div className="text-sm font-semibold text-slate-900">
+                  <div className="text-sm font-semibold text-[#0A1733]">
                     {gpsLoading ? 'Detecting GPS coordinates...' : '1. Use my current location'}
                   </div>
-                  <div className="text-xs text-slate-600 mt-0.5">
+                  <div className="text-xs text-[#5A6A85] mt-0.5">
                     Automatically match nearby mobile & laptop technicians by distance
                   </div>
                 </div>
@@ -220,16 +228,16 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             <button
               type="button"
               onClick={() => setMode('manual')}
-              className="w-full flex items-center justify-between p-4 rounded-xl border border-slate-200 hover:border-slate-300 bg-white text-left transition-colors cursor-pointer"
+              className="w-full flex items-center justify-between p-4 rounded-xl border border-[#DDE5F0] hover:border-[#2B74FF]/60 bg-white text-left transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-3">
-                <MapPin className="w-5 h-5 text-slate-700 shrink-0" />
+                <MapPin className="w-5 h-5 text-[#0A1733] shrink-0" />
                 <div>
-                  <div className="text-sm font-semibold text-slate-900">
+                  <div className="text-sm font-semibold text-[#0A1733]">
                     2. Enter my location manually
                   </div>
-                  <div className="text-xs text-slate-600 mt-0.5">
-                    Search by your locality/area, city, and 6-digit Indian pincode
+                  <div className="text-xs text-[#5A6A85] mt-0.5">
+                    Enter your locality/area, city, state, address, and 6-digit pincode
                   </div>
                 </div>
               </div>
@@ -239,7 +247,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           <form onSubmit={handleManualSubmit} className="pt-5 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
                   Area / Locality *
                 </label>
                 <input
@@ -248,11 +256,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   value={locality}
                   onChange={(e) => setLocality(e.target.value)}
                   placeholder="e.g. Koramangala, Andheri West"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-3 py-2 text-sm border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
                   City *
                 </label>
                 <input
@@ -271,7 +279,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     }
                   }}
                   placeholder="e.g. Bengaluru, Mumbai, Pune"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-3 py-2 text-sm border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
                 />
                 <datalist id="indian-cities-list">
                   {INDIAN_CITY_COORDINATES.map((c) => (
@@ -283,19 +291,20 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  State
+                <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
+                  State *
                 </label>
                 <input
                   type="text"
+                  required
                   value={stateName}
                   onChange={(e) => setStateName(e.target.value)}
                   placeholder="e.g. Karnataka"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-3 py-2 text-sm border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
                   Pincode (6 digits) *
                 </label>
                 <input
@@ -305,21 +314,22 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value.replace(/\D/g, ''))}
                   placeholder="e.g. 560034"
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Complete Doorstep Address (Optional — private for bookings only)
+              <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
+                Complete Doorstep Address *
               </label>
               <input
                 type="text"
+                required
                 value={fullAddress}
                 onChange={(e) => setFullAddress(e.target.value)}
                 placeholder="Flat / House No., Building, Landmark"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-3 py-2 text-sm border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
               />
             </div>
 
@@ -327,7 +337,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               <button
                 type="button"
                 onClick={() => setMode('choice')}
-                className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                className="px-3 py-2 text-xs font-semibold text-[#5A6A85] hover:text-[#0A1733] cursor-pointer"
               >
                 Back to GPS Option
               </button>
@@ -335,14 +345,14 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-[#5A6A85] hover:bg-[#F3F6FB] rounded-xl cursor-pointer"
                 >
-                  Skip for Now
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-5 py-2 text-sm font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-500 disabled:opacity-60 cursor-pointer"
+                  className="px-5 py-2 text-sm font-semibold text-white bg-[#2B74FF] rounded-xl hover:bg-[#1D5FE0] disabled:opacity-60 cursor-pointer"
                 >
                   {saving ? 'Saving...' : 'Save Location'}
                 </button>

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { supabase } from './supabaseClient';
+import { auth as firebaseAuth } from './lib/firebase';
+import { getOtpSessionToken } from './lib/api';
 import { Navbar, type AppView } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { LocationModal } from './components/LocationModal';
@@ -11,6 +13,7 @@ import { TechnicianOnboardingView } from './views/TechnicianOnboardingView';
 import { CustomerDashboardView } from './views/CustomerDashboardView';
 import { TechnicianDashboardView } from './views/TechnicianDashboardView';
 import { AdminDashboardView } from './views/AdminDashboardView';
+import { FixonixLogo } from './components/FixonixLogo';
 import type { PublicTechnician } from './types/marketplace';
 
 const PRIVATE_VIEWS: AppView[] = [
@@ -20,11 +23,17 @@ const PRIVATE_VIEWS: AppView[] = [
 ];
 
 const MarketplaceShell: React.FC = () => {
-  const { profile, loading } = useAuth();
+  const { profile, loading, isAuthenticated } = useAuth();
 
-  const [currentView, setCurrentView] = useState<AppView>(() =>
-    window.location.pathname === '/login' ? 'customer-auth' : 'landing'
-  );
+  const [currentView, setCurrentView] = useState<AppView>(() => {
+    const path = window.location.pathname;
+    if (path === '/login' || path === '/signup') return 'customer-auth';
+    if (path === '/dashboard') return 'customer-dashboard';
+    if (path === '/technician') return 'technician-dashboard';
+    if (path === '/technician-onboarding') return 'technician-onboarding';
+    if (path === '/admin') return 'admin-dashboard';
+    return 'landing';
+  });
   const [authMode, setAuthMode] = useState<'signup' | 'login'>(() =>
     window.location.pathname === '/login' ? 'login' : 'signup'
   );
@@ -40,14 +49,17 @@ const MarketplaceShell: React.FC = () => {
   const [preselectedTechnician, setPreselectedTechnician] =
     useState<PublicTechnician | null>(null);
 
-  // Protect private pages with supabase.auth.getSession() — if no session, redirect to /login
+  // Protect private pages — check Supabase session, Firebase session, or Phone OTP token
   useEffect(() => {
     let cancelled = false;
     if (!PRIVATE_VIEWS.includes(currentView)) return;
 
     supabase.auth.getSession().then(({ data }) => {
       if (cancelled) return;
-      if (!data.session) {
+      const hasAnySession = Boolean(
+        data.session || firebaseAuth.currentUser || getOtpSessionToken()
+      );
+      if (!hasAnySession) {
         window.history.pushState({}, '', '/login');
         setAuthMode('login');
         setAuthRole('customer');
@@ -77,6 +89,14 @@ const MarketplaceShell: React.FC = () => {
       }
     } else if (view === 'landing' && window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
+    } else if (view === 'customer-dashboard') {
+      window.history.pushState({}, '', '/dashboard');
+    } else if (view === 'technician-dashboard') {
+      window.history.pushState({}, '', '/technician');
+    } else if (view === 'technician-onboarding') {
+      window.history.pushState({}, '', '/technician-onboarding');
+    } else if (view === 'admin-dashboard') {
+      window.history.pushState({}, '', '/admin');
     }
 
     let scrollTargetId = sectionOrMode;
@@ -90,6 +110,8 @@ const MarketplaceShell: React.FC = () => {
         scrollTargetId = 'role-selection';
       } else if (sectionOrMode === 'role-selection') {
         scrollTargetId = 'role-selection';
+      } else if (sectionOrMode === 'contact-support') {
+        scrollTargetId = 'contact-support';
       }
     }
 
@@ -99,7 +121,7 @@ const MarketplaceShell: React.FC = () => {
       setTimeout(() => {
         const el = document.getElementById(scrollTargetId!);
         if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }, 60);
     } else {
@@ -112,19 +134,20 @@ const MarketplaceShell: React.FC = () => {
     setSelectedProblemIntent(problem || '');
     setPreselectedTechnician(null);
 
-    if (profile?.role === 'customer') {
-      setCurrentView('customer-dashboard');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (isAuthenticated && profile?.role === 'customer') {
+      handleNavigate('customer-dashboard');
     } else {
-      setCurrentView('discover');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      handleNavigate('discover');
     }
   };
 
   const handleBookTechnician = async (tech: PublicTechnician) => {
     setPreselectedTechnician(tech);
     const { data } = await supabase.auth.getSession();
-    if (!data.session) {
+    const hasAnySession = Boolean(
+      data.session || firebaseAuth.currentUser || getOtpSessionToken()
+    );
+    if (!hasAnySession) {
       window.history.pushState({}, '', '/login');
       setAuthMode('login');
       setAuthRole('customer');
@@ -133,15 +156,14 @@ const MarketplaceShell: React.FC = () => {
       return;
     }
     if (profile?.role === 'admin') {
-      setCurrentView('admin-dashboard');
+      handleNavigate('admin-dashboard');
       return;
     }
     if (profile?.role === 'technician') {
-      setCurrentView('technician-dashboard');
+      handleNavigate('technician-dashboard');
       return;
     }
-    setCurrentView('customer-dashboard');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    handleNavigate('customer-dashboard');
   };
 
   const handleAuthSuccessRedirect = (
@@ -149,10 +171,13 @@ const MarketplaceShell: React.FC = () => {
     needsLocationSetup: boolean
   ) => {
     if (role === 'admin') {
+      window.history.pushState({}, '', '/admin');
       setCurrentView('admin-dashboard');
     } else if (role === 'technician') {
+      window.history.pushState({}, '', '/technician');
       setCurrentView('technician-dashboard');
     } else {
+      window.history.pushState({}, '', '/dashboard');
       setCurrentView('customer-dashboard');
       if (needsLocationSetup) {
         setLocationModalOpen(true);
@@ -163,14 +188,14 @@ const MarketplaceShell: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-600">
-        Loading Fixora Marketplace...
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[#0A1733] text-sm text-[#C5D1E2]">
+        <FixonixLogo variant="dark" layout="stacked" size="lg" showTagline />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-[#F3F6FB] text-[#0A1733]">
       <Navbar currentView={currentView} onNavigate={handleNavigate} />
 
       <main className="flex-1">
@@ -209,7 +234,7 @@ const MarketplaceShell: React.FC = () => {
 
         {currentView === 'customer-dashboard' && (
           <CustomerDashboardView
-            initialTab={preselectedTechnician ? 'book' : 'overview'}
+            initialTab="book"
             preselectedDevice={
               selectedDeviceIntent !== 'all' ? selectedDeviceIntent : undefined
             }

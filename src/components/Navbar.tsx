@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Menu, Wrench, X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { FixonixLogo } from './FixonixLogo';
 
 export type AppView =
   | 'landing'
@@ -40,30 +41,25 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-[#071120] text-white border-b border-slate-800/80">
+    <header className="sticky top-0 z-40 bg-[#0A1733] text-white border-b border-white/10">
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-8 px-4 sm:px-6 lg:px-8 h-16">
-        {/* Zone 1: Clean single-line Brand Wordmark */}
+        {/* Zone 1: Official FIXONIX Horizontal Snap X Logo */}
         <button
           type="button"
           onClick={() => handleNavClick('landing')}
-          className="inline-flex items-center gap-2.5 text-xl font-bold tracking-tight whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-500"
+          className="inline-flex items-center whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#2B74FF] rounded-lg"
+          aria-label="FIXONIX Home"
         >
-          <span className="w-8 h-8 rounded-full bg-[#16A34A] text-white flex items-center justify-center shrink-0">
-            <Wrench className="w-4 h-4" />
-          </span>
-          <span>
-            <span className="text-white">Fix</span>
-            <span className="text-[#22C55E]">ora</span>
-          </span>
+          <FixonixLogo variant="dark" size="md" />
         </button>
 
-        {/* Zone 2: 5 concise single-line text navigation links */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
+        {/* Zone 2: Clean typographic navigation links */}
+        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#C5D1E2]">
           <button
             type="button"
             onClick={() => handleNavClick('landing')}
-            className={`hover:text-white underline-offset-8 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              currentView === 'landing' ? 'text-white underline decoration-[#22C55E]' : ''
+            className={`hover:text-white underline-offset-8 hover:underline decoration-[#2B74FF] decoration-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              currentView === 'landing' ? 'text-white underline decoration-[#2B74FF] decoration-2' : ''
             }`}
           >
             Home
@@ -71,22 +67,22 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
           <button
             type="button"
             onClick={() => handleNavClick('landing', 'services')}
-            className="hover:text-white underline-offset-8 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hover:text-white underline-offset-8 hover:underline decoration-[#2B74FF] decoration-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Services
           </button>
           <button
             type="button"
             onClick={() => handleNavClick('landing', 'how-it-works')}
-            className="hover:text-white underline-offset-8 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hover:text-white underline-offset-8 hover:underline decoration-[#2B74FF] decoration-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             How It Works
           </button>
           <button
             type="button"
             onClick={() => handleNavClick('discover')}
-            className={`hover:text-white underline-offset-8 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              currentView === 'discover' ? 'text-white underline decoration-[#22C55E]' : ''
+            className={`hover:text-white underline-offset-8 hover:underline decoration-[#2B74FF] decoration-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              currentView === 'discover' ? 'text-white underline decoration-[#2B74FF] decoration-2' : ''
             }`}
           >
             Find a Technician
@@ -94,13 +90,20 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
           <button
             type="button"
             onClick={() => handleNavClick('landing', 'about-us')}
-            className="hover:text-white underline-offset-8 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hover:text-white underline-offset-8 hover:underline decoration-[#2B74FF] decoration-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             About Us
           </button>
+          <button
+            type="button"
+            onClick={() => handleNavClick('landing', 'contact-support')}
+            className="hover:text-white underline-offset-8 hover:underline decoration-[#2B74FF] decoration-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Support
+          </button>
         </nav>
 
-        {/* Zone 3: Auth / Primary Action */}
+        {/* Zone 3: Auth / Primary Fix Blue Action */}
         <div className="hidden md:flex items-center gap-5 shrink-0">
           {profile ? (
             <>
@@ -110,14 +113,14 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
                   await logout();
                   handleNavClick('landing');
                 }}
-                className="text-sm font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="text-sm font-semibold text-[#C5D1E2] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Logout
               </button>
               <button
                 type="button"
                 onClick={() => handleNavClick(getDashboardTarget())}
-                className="px-5 py-2 text-sm font-semibold text-white bg-[#16A34A] rounded-full hover:bg-[#15803D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-5 py-2 text-sm font-semibold text-white bg-[#2B74FF] rounded-xl hover:bg-[#1D5FE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {getDashboardLabel()}
               </button>
@@ -127,14 +130,14 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
               <button
                 type="button"
                 onClick={() => handleNavClick('landing', 'role-selection-login')}
-                className="text-sm font-semibold text-white hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="text-sm font-semibold text-white hover:text-[#5B94FF] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Login
               </button>
               <button
                 type="button"
                 onClick={() => handleNavClick('landing', 'role-selection-signup')}
-                className="px-5 py-2 text-sm font-semibold text-white bg-[#16A34A] rounded-full hover:bg-[#15803D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-5 py-2 text-sm font-semibold text-white bg-[#2B74FF] rounded-xl hover:bg-[#1D5FE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Get Started
               </button>
@@ -147,7 +150,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
           type="button"
           onClick={() => setMobileOpen((prev) => !prev)}
           aria-label="Toggle navigation menu"
-          className="md:hidden p-2 rounded-lg text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+          className="md:hidden p-2 rounded-lg text-[#C5D1E2] hover:bg-white/10 transition-colors cursor-pointer"
         >
           {mobileOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
         </button>
@@ -155,50 +158,57 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
 
       {/* Mobile Navigation Drawer */}
       {mobileOpen && (
-        <div className="md:hidden bg-[#071120] border-t border-slate-800 px-4 pt-3 pb-5 space-y-2">
+        <div className="md:hidden bg-[#0A1733] border-t border-white/10 px-4 pt-3 pb-5 space-y-1.5">
           <button
             type="button"
             onClick={() => handleNavClick('landing')}
-            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-slate-200 hover:bg-slate-800"
+            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-[#E9EFF7] hover:bg-white/10"
           >
             Home
           </button>
           <button
             type="button"
             onClick={() => handleNavClick('landing', 'services')}
-            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-slate-200 hover:bg-slate-800"
+            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-[#E9EFF7] hover:bg-white/10"
           >
             Services
           </button>
           <button
             type="button"
             onClick={() => handleNavClick('landing', 'how-it-works')}
-            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-slate-200 hover:bg-slate-800"
+            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-[#E9EFF7] hover:bg-white/10"
           >
             How It Works
           </button>
           <button
             type="button"
             onClick={() => handleNavClick('discover')}
-            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-slate-200 hover:bg-slate-800"
+            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-[#E9EFF7] hover:bg-white/10"
           >
             Find a Technician
           </button>
           <button
             type="button"
             onClick={() => handleNavClick('landing', 'about-us')}
-            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-slate-200 hover:bg-slate-800"
+            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-[#E9EFF7] hover:bg-white/10"
           >
             About Us
           </button>
+          <button
+            type="button"
+            onClick={() => handleNavClick('landing', 'contact-support')}
+            className="block w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-[#E9EFF7] hover:bg-white/10"
+          >
+            Support
+          </button>
 
-          <div className="pt-3 border-t border-slate-800 flex flex-col gap-2">
+          <div className="pt-3 mt-2 border-t border-white/10 flex flex-col gap-2">
             {profile ? (
               <>
                 <button
                   type="button"
                   onClick={() => handleNavClick(getDashboardTarget())}
-                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#16A34A] rounded-xl hover:bg-[#15803D]"
+                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#2B74FF] rounded-xl hover:bg-[#1D5FE0]"
                 >
                   {getDashboardLabel()}
                 </button>
@@ -208,7 +218,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
                     await logout();
                     handleNavClick('landing');
                   }}
-                  className="w-full py-2.5 px-4 text-sm font-medium text-slate-300 border border-slate-700 rounded-xl hover:bg-slate-800"
+                  className="w-full py-2.5 px-4 text-sm font-medium text-[#C5D1E2] border border-white/20 rounded-xl hover:bg-white/10"
                 >
                   Logout
                 </button>
@@ -218,14 +228,14 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate }) => {
                 <button
                   type="button"
                   onClick={() => handleNavClick('landing', 'role-selection-login')}
-                  className="w-full py-2.5 px-4 text-sm font-medium text-slate-200 border border-slate-700 rounded-xl hover:bg-slate-800"
+                  className="w-full py-2.5 px-4 text-sm font-medium text-white border border-white/20 rounded-xl hover:bg-white/10"
                 >
                   Login
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNavClick('landing', 'role-selection-signup')}
-                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#16A34A] rounded-xl hover:bg-[#15803D]"
+                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#2B74FF] rounded-xl hover:bg-[#1D5FE0]"
                 >
                   Get Started
                 </button>

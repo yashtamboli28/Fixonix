@@ -23,6 +23,8 @@ import {
   type PublicTechnician,
 } from '../types/marketplace';
 import { ProblemIconBadge } from '../components/ProblemIconBadge';
+import { ContactSupportSection } from '../components/ContactSupportSection';
+import { SnapXIcon } from '../components/FixonixLogo';
 import type { AppView } from '../components/Navbar';
 
 interface LandingViewProps {
@@ -101,29 +103,39 @@ export const LandingView: React.FC<LandingViewProps> = ({
   ];
 
   return (
-    <div className="bg-[#F8FAFC]">
+    <div className="bg-[#F3F6FB]">
       {/* HERO SECTION + DUAL ROLE CARDS */}
-      <section className="bg-[radial-gradient(ellipse_at_top_left,_#DCFCE7_0%,_#F8FAFC_45%,_#FFFFFF_100%)] border-b border-slate-200/70">
+      <section className="fixonix-hero-surface border-b border-[#DDE5F0]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 lg:pt-16 lg:pb-24">
           {/* Split Hero Row */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             {/* Left Copy Column */}
             <div className="lg:col-span-6">
-              <p className="text-sm font-semibold text-[#16A34A] mb-4">
-                Mobile & laptop repair marketplace
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#2B74FF] mb-4">
+                Doorstep Electronics Repair
               </p>
-              <h1 className="text-4xl sm:text-5xl lg:text-[3.5rem] font-extrabold tracking-tight text-[#071120] leading-[1.08]">
+              <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.5rem] font-extrabold tracking-tight text-[#0A1733] leading-[1.06]">
                 Electronics repair, made{' '}
-                <span className="text-[#16A34A]">simple and local.</span>
+                <span className="text-[#2B74FF]">simple and local.</span>
               </h1>
-              <p className="mt-6 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
-                Find trusted mobile and laptop repair technicians near you. Connect with skilled professionals, compare services, and book your repair without unnecessary hassle.
+              <p className="mt-6 text-base sm:text-lg text-[#5A6A85] leading-relaxed max-w-xl">
+                Find trusted mobile and laptop repair technicians near you. Connect with verified professionals, compare services, and book your repair with transparent pricing.
               </p>
+              <div className="mt-8 flex flex-wrap items-center gap-4 text-xs font-medium text-[#5A6A85]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#2B74FF]" />
+                  <span>Verified local technicians</span>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>Doorstep & workshop options</span>
+                <span aria-hidden="true">·</span>
+                <span>Pay technician directly</span>
+              </div>
             </div>
 
             {/* Right Photographic Showcase Column */}
-            <div className="lg:col-span-6">
-              <div className="rounded-3xl overflow-hidden shadow-xl shadow-slate-900/10 border border-slate-200/80 bg-slate-900 aspect-4/3">
+            <div className="lg:col-span-6 relative">
+              <div className="rounded-3xl overflow-hidden shadow-2xl shadow-[#0A1733]/12 border border-[#DDE5F0] bg-[#0A1733] aspect-4/3">
                 {!heroImgFailed ? (
                   <img
                     src={MARKETPLACE_MEDIA.heroTechnicianPhoto}
@@ -133,35 +145,41 @@ export const LandingView: React.FC<LandingViewProps> = ({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center p-8 text-white bg-gradient-to-br from-[#071120] to-emerald-950">
-                    <Wrench className="w-12 h-12 text-[#22C55E] mb-3" />
-                    <span className="text-lg font-bold">Precision Mobile & Laptop Care</span>
+                  <div className="w-full h-full flex flex-col items-center justify-center p-8 text-white bg-[#0A1733]">
+                    <SnapXIcon variant="dark" className="w-16 h-16 mb-4" />
+                    <span className="font-display text-lg font-bold">
+                      Precision Mobile & Laptop Care
+                    </span>
                   </div>
                 )}
+              </div>
+              {/* Brand tile accent echoing the official FIXONIX app icon */}
+              <div className="hidden sm:flex items-center justify-center w-14 h-14 rounded-2xl bg-[#0A1733] border-2 border-white shadow-xl shadow-[#0A1733]/25 absolute -bottom-5 -left-5">
+                <SnapXIcon variant="dark" className="w-8 h-8" />
               </div>
             </div>
           </div>
 
-          {/* Two Prominent Role Entry CTA Cards (Target for Navbar Get Started & Login) */}
-          <div id="role-selection" className="mt-14 lg:mt-16 scroll-mt-24">
+          {/* Two Prominent Role Entry CTA Cards */}
+          <div id="role-selection" className="mt-16 lg:mt-20 scroll-mt-24">
             {!profile && (
               <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <p className="text-sm font-bold text-[#071120]">
+                  <p className="text-sm font-semibold text-[#0A1733]">
                     {isLoginIntent
                       ? 'Welcome back — choose whether you are logging in as a Customer or a Technician'
-                      : 'Choose whether you are joining Fixora as a Customer or a Technician'}
+                      : 'Choose whether you are joining FIXONIX as a Customer or a Technician'}
                   </p>
                 </div>
                 {onChangeRoleIntent && (
-                  <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl self-start sm:self-auto">
+                  <div className="inline-flex items-center gap-1 p-1 bg-[#E9EFF7] rounded-xl self-start sm:self-auto">
                     <button
                       type="button"
                       onClick={() => onChangeRoleIntent('signup')}
                       className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                         !isLoginIntent
-                          ? 'bg-white text-[#071120] shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-white text-[#0A1733] shadow-xs'
+                          : 'text-[#5A6A85] hover:text-[#0A1733]'
                       }`}
                     >
                       Get Started
@@ -171,8 +189,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
                       onClick={() => onChangeRoleIntent('login')}
                       className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                         isLoginIntent
-                          ? 'bg-white text-[#071120] shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-white text-[#0A1733] shadow-xs'
+                          : 'text-[#5A6A85] hover:text-[#0A1733]'
                       }`}
                     >
                       Login
@@ -184,26 +202,26 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-7 items-stretch">
               {/* Card A: I am a Customer */}
-              <div className="bg-white rounded-3xl p-8 sm:p-9 border border-slate-200/80 shadow-lg shadow-slate-200/60 flex flex-col justify-between">
+              <div className="bg-white rounded-3xl p-8 sm:p-9 border border-[#DDE5F0] shadow-lg shadow-[#0A1733]/5 flex flex-col justify-between">
                 <div>
-                  <div className="w-12 h-12 rounded-2xl bg-[#DCFCE7] text-[#16A34A] flex items-center justify-center">
+                  <div className="w-12 h-12 rounded-2xl bg-[#EAF1FF] text-[#2B74FF] flex items-center justify-center">
                     <User className="w-6 h-6" />
                   </div>
-                  <h2 className="mt-5 text-2xl font-bold text-[#071120]">
+                  <h2 className="mt-5 text-2xl font-bold text-[#0A1733]">
                     I am a Customer
                   </h2>
-                  <ul className="mt-5 space-y-3 text-sm text-slate-700">
+                  <ul className="mt-5 space-y-3 text-sm text-[#2C3E5D]">
                     <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                      <span>Find a local technician</span>
+                      <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0" />
+                      <span>Find a trusted technician</span>
                     </li>
                     <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                      <span>Book a repair</span>
+                      <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0" />
+                      <span>Register complaints & book a repair</span>
                     </li>
                     <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                      <span>Track repair requests</span>
+                      <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0" />
+                      <span>Track repair requests live</span>
                     </li>
                   </ul>
                 </div>
@@ -218,7 +236,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                             isLoginIntent ? 'login' : 'signup'
                           )
                     }
-                    className="w-full py-3.5 px-6 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full py-3.5 px-6 rounded-xl bg-[#2B74FF] hover:bg-[#1D5FE0] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer shadow-sm shadow-[#2B74FF]/25"
                   >
                     <span>
                       {profile?.role === 'customer'
@@ -239,10 +257,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
                             isLoginIntent ? 'signup' : 'login'
                           )
                         }
-                        className="text-xs font-medium text-slate-500 hover:text-[#16A34A] transition-colors cursor-pointer"
+                        className="text-xs font-medium text-[#5A6A85] hover:text-[#2B74FF] transition-colors cursor-pointer"
                       >
                         {isLoginIntent
-                          ? 'New to Fixora? Register as Customer'
+                          ? 'New to FIXONIX? Register as Customer'
                           : 'Already have an account? Login as Customer'}
                       </button>
                     </div>
@@ -251,25 +269,25 @@ export const LandingView: React.FC<LandingViewProps> = ({
               </div>
 
               {/* Card B: I am a Technician */}
-              <div className="bg-[#071120] text-white rounded-3xl p-8 sm:p-9 border border-slate-800 shadow-xl shadow-slate-900/15 flex flex-col justify-between">
+              <div className="bg-[#0A1733] text-white rounded-3xl p-8 sm:p-9 border border-[#172744] shadow-xl shadow-[#0A1733]/20 flex flex-col justify-between">
                 <div>
-                  <div className="w-12 h-12 rounded-2xl bg-[#16A34A] text-white flex items-center justify-center">
+                  <div className="w-12 h-12 rounded-2xl bg-[#2B74FF] text-white flex items-center justify-center">
                     <Wrench className="w-6 h-6" />
                   </div>
                   <h2 className="mt-5 text-2xl font-bold text-white">
                     I am a Technician
                   </h2>
-                  <ul className="mt-5 space-y-3 text-sm text-slate-200">
+                  <ul className="mt-5 space-y-3 text-sm text-[#DCE5F5]">
                     <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#5B94FF] shrink-0" />
                       <span>Join our technician network</span>
                     </li>
                     <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#5B94FF] shrink-0" />
                       <span>Receive nearby customer requests</span>
                     </li>
                     <li className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#5B94FF] shrink-0" />
                       <span>Grow your repair business</span>
                     </li>
                   </ul>
@@ -284,7 +302,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                         ? onNavigate('customer-auth', 'technician-login')
                         : onNavigate('technician-onboarding')
                     }
-                    className="w-full py-3.5 px-6 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full py-3.5 px-6 rounded-xl bg-[#2B74FF] hover:bg-[#1D5FE0] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <span>
                       {profile?.role === 'technician'
@@ -304,7 +322,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                             ? onNavigate('technician-onboarding')
                             : onNavigate('customer-auth', 'technician-login')
                         }
-                        className="text-xs font-medium text-slate-400 hover:text-[#22C55E] transition-colors cursor-pointer"
+                        className="text-xs font-medium text-[#8A98B0] hover:text-[#5B94FF] transition-colors cursor-pointer"
                       >
                         {isLoginIntent
                           ? 'New technician? Join as Technician'
@@ -319,15 +337,17 @@ export const LandingView: React.FC<LandingViewProps> = ({
         </div>
       </section>
 
-      {/* AVAILABLE REPAIR SERVICES SECTION (Clean 2 Device Cards + 4x2 Problem Icon Cards) */}
-      <section id="services" className="py-20 bg-white border-b border-slate-200/70">
+      {/* AVAILABLE REPAIR SERVICES SECTION */}
+      <section id="services" className="py-20 bg-white border-b border-[#DDE5F0]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl">
-            <p className="text-sm font-semibold text-[#16A34A]">Services</p>
-            <h2 className="mt-1.5 text-3xl sm:text-4xl font-extrabold text-[#071120] tracking-tight">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#2B74FF]">
+              Services
+            </p>
+            <h2 className="mt-2 text-3xl sm:text-4xl font-extrabold text-[#0A1733] tracking-tight">
               Available repair services
             </h2>
-            <p className="mt-2.5 text-base text-slate-500">
+            <p className="mt-2.5 text-base text-[#5A6A85]">
               Choose your device to get started.
             </p>
           </div>
@@ -339,22 +359,22 @@ export const LandingView: React.FC<LandingViewProps> = ({
               onClick={() => setSelectedDeviceTab('Mobile Phone')}
               className={`group bg-white rounded-2xl border p-6 flex items-center justify-between gap-4 text-left transition-all cursor-pointer ${
                 selectedDeviceTab === 'Mobile Phone'
-                  ? 'border-[#16A34A] shadow-sm'
-                  : 'border-slate-200/90 hover:border-[#16A34A]/60 shadow-xs'
+                  ? 'border-[#2B74FF] shadow-md shadow-[#2B74FF]/8'
+                  : 'border-[#DDE5F0] hover:border-[#2B74FF]/50 shadow-xs'
               }`}
             >
               <div className="flex items-center gap-4">
-                <div className="w-14 h-14 rounded-full bg-[#071120] text-[#22C55E] flex items-center justify-center shrink-0">
+                <div className="w-14 h-14 rounded-2xl bg-[#0A1733] text-[#5B94FF] flex items-center justify-center shrink-0">
                   <Smartphone className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-[#071120]">Mobile Phones</h3>
-                  <p className="text-sm text-slate-500 mt-0.5">
+                  <h3 className="text-lg font-bold text-[#0A1733]">Mobile Phones</h3>
+                  <p className="text-sm text-[#5A6A85] mt-0.5">
                     Screen, battery, charging, camera & more
                   </p>
                 </div>
               </div>
-              <ArrowRight className="w-5 h-5 text-[#16A34A] group-hover:translate-x-1 transition-transform shrink-0" />
+              <ArrowRight className="w-5 h-5 text-[#2B74FF] group-hover:translate-x-1 transition-transform shrink-0" />
             </button>
 
             <button
@@ -362,37 +382,37 @@ export const LandingView: React.FC<LandingViewProps> = ({
               onClick={() => setSelectedDeviceTab('Laptop / Desktop')}
               className={`group bg-white rounded-2xl border p-6 flex items-center justify-between gap-4 text-left transition-all cursor-pointer ${
                 selectedDeviceTab === 'Laptop / Desktop'
-                  ? 'border-[#16A34A] shadow-sm'
-                  : 'border-slate-200/90 hover:border-[#16A34A]/60 shadow-xs'
+                  ? 'border-[#2B74FF] shadow-md shadow-[#2B74FF]/8'
+                  : 'border-[#DDE5F0] hover:border-[#2B74FF]/50 shadow-xs'
               }`}
             >
               <div className="flex items-center gap-4">
-                <div className="w-14 h-14 rounded-full bg-[#071120] text-[#22C55E] flex items-center justify-center shrink-0">
+                <div className="w-14 h-14 rounded-2xl bg-[#0A1733] text-[#5B94FF] flex items-center justify-center shrink-0">
                   <Laptop className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-[#071120]">
+                  <h3 className="text-lg font-bold text-[#0A1733]">
                     Laptops & Desktops
                   </h3>
-                  <p className="text-sm text-slate-500 mt-0.5">
+                  <p className="text-sm text-[#5A6A85] mt-0.5">
                     Display, keyboard, hardware, OS & more
                   </p>
                 </div>
               </div>
-              <ArrowRight className="w-5 h-5 text-[#16A34A] group-hover:translate-x-1 transition-transform shrink-0" />
+              <ArrowRight className="w-5 h-5 text-[#2B74FF] group-hover:translate-x-1 transition-transform shrink-0" />
             </button>
           </div>
 
-          {/* 4x2 Horizontal Problem Cards with Soft-Green Circular Icons */}
+          {/* 4x2 Horizontal Problem Cards */}
           <div className="mt-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-              <p className="text-sm font-semibold text-slate-700">
-                Select a {selectedDeviceTab === 'Mobile Phone' ? 'mobile phone' : 'laptop or desktop'} issue to find nearby technicians:
+              <p className="text-sm font-semibold text-[#2C3E5D]">
+                Select a {selectedDeviceTab === 'Mobile Phone' ? 'mobile phone' : 'laptop or desktop'} issue to find trusted nearby technicians:
               </p>
               <button
                 type="button"
                 onClick={() => onSelectRepairIntent(selectedDeviceTab)}
-                className="text-xs font-semibold text-[#16A34A] hover:underline inline-flex items-center gap-1 cursor-pointer self-start sm:self-auto"
+                className="text-xs font-semibold text-[#2B74FF] hover:underline inline-flex items-center gap-1 cursor-pointer self-start sm:self-auto"
               >
                 <span>Browse all {selectedDeviceTab === 'Mobile Phone' ? 'mobile' : 'laptop'} technicians</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -405,10 +425,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   key={`${selectedDeviceTab}-${problem}`}
                   type="button"
                   onClick={() => onSelectRepairIntent(selectedDeviceTab, problem)}
-                  className="bg-white rounded-2xl border border-slate-200/90 hover:border-[#16A34A] hover:shadow-sm px-5 py-4 flex items-center gap-4 text-left transition-all cursor-pointer"
+                  className="bg-white rounded-2xl border border-[#DDE5F0] hover:border-[#2B74FF] hover:shadow-md hover:shadow-[#0A1733]/6 px-5 py-4 flex items-center gap-4 text-left transition-all cursor-pointer"
                 >
                   <ProblemIconBadge problem={problem} />
-                  <span className="text-sm sm:text-[15px] font-semibold text-[#071120] leading-snug">
+                  <span className="text-sm sm:text-[15px] font-semibold text-[#0A1733] leading-snug">
                     {problem}
                   </span>
                 </button>
@@ -419,11 +439,13 @@ export const LandingView: React.FC<LandingViewProps> = ({
       </section>
 
       {/* HOW IT WORKS SECTION */}
-      <section id="how-it-works" className="py-20 bg-[#F8FAFC] border-b border-slate-200/70">
+      <section id="how-it-works" className="py-20 bg-[#F3F6FB] border-b border-[#DDE5F0]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl">
-            <p className="text-sm font-semibold text-[#16A34A]">How it works</p>
-            <h2 className="mt-1.5 text-3xl sm:text-4xl font-extrabold text-[#071120] tracking-tight">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#2B74FF]">
+              How it works
+            </p>
+            <h2 className="mt-2 text-3xl sm:text-4xl font-extrabold text-[#0A1733] tracking-tight">
               From problem to fixed in four steps
             </h2>
           </div>
@@ -434,18 +456,18 @@ export const LandingView: React.FC<LandingViewProps> = ({
               return (
                 <div
                   key={step.number}
-                  className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6"
+                  className="bg-white rounded-2xl border border-[#DDE5F0] shadow-xs p-6"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="w-10 h-10 rounded-full bg-[#16A34A] text-white font-bold text-sm flex items-center justify-center font-mono tabular-nums shrink-0">
+                    <span className="w-10 h-10 rounded-xl bg-[#0A1733] text-white font-display font-bold text-sm flex items-center justify-center tabular-nums shrink-0">
                       {step.number}
                     </span>
-                    <Icon className="w-5 h-5 text-[#16A34A] shrink-0" />
+                    <Icon className="w-5 h-5 text-[#2B74FF] shrink-0" />
                   </div>
-                  <h3 className="mt-5 text-base font-bold text-[#071120]">
+                  <h3 className="mt-5 text-base font-bold text-[#0A1733]">
                     {step.title}
                   </h3>
-                  <p className="mt-2 text-sm text-slate-500 leading-relaxed">
+                  <p className="mt-2 text-sm text-[#5A6A85] leading-relaxed">
                     {step.description}
                   </p>
                 </div>
@@ -456,66 +478,66 @@ export const LandingView: React.FC<LandingViewProps> = ({
       </section>
 
       {/* BENEFITS FOR CUSTOMERS & TECHNICIANS */}
-      <section id="about-us" className="py-20 bg-white border-b border-slate-200/70">
+      <section id="about-us" className="py-20 bg-white border-b border-[#DDE5F0]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            <div className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 p-7">
+            <div className="bg-[#F3F6FB] rounded-2xl border border-[#DDE5F0] p-7">
               <div className="flex items-center gap-3 mb-5">
-                <div className="w-10 h-10 rounded-xl bg-[#DCFCE7] text-[#16A34A] flex items-center justify-center">
+                <div className="w-10 h-10 rounded-xl bg-[#EAF1FF] text-[#2B74FF] flex items-center justify-center">
                   <MapPin className="w-5 h-5" />
                 </div>
-                <h3 className="text-xl font-bold text-[#071120]">
+                <h3 className="text-xl font-bold text-[#0A1733]">
                   Benefits for Customers
                 </h3>
               </div>
-              <ul className="space-y-3.5 text-sm text-slate-600 leading-relaxed">
+              <ul className="space-y-3.5 text-sm text-[#5A6A85] leading-relaxed">
                 <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-1" />
+                  <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0 mt-1" />
                   <span>
-                    <strong className="text-slate-900">Nearby Distance Search:</strong> Discover approved technicians within genuine travel range of your pincode or GPS coordinates.
+                    <strong className="text-[#0A1733]">Nearby Distance Search:</strong> Discover approved technicians within genuine travel range of your pincode or GPS coordinates.
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-1" />
+                  <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0 mt-1" />
                   <span>
-                    <strong className="text-slate-900">Protected Personal Privacy:</strong> Your street address is never exposed publicly and is revealed only to your booked technician.
+                    <strong className="text-[#0A1733]">Protected Personal Privacy:</strong> Your street address is never exposed publicly and is revealed only to your booked technician.
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-1" />
+                  <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0 mt-1" />
                   <span>
-                    <strong className="text-slate-900">Doorstep or Workshop Choice:</strong> Choose home-service visits or drop off at verified local repair shops.
+                    <strong className="text-[#0A1733]">Doorstep or Workshop Choice:</strong> Choose home-service visits or drop off at verified local repair shops.
                   </span>
                 </li>
               </ul>
             </div>
 
-            <div className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 p-7">
+            <div className="bg-[#F3F6FB] rounded-2xl border border-[#DDE5F0] p-7">
               <div className="flex items-center gap-3 mb-5">
-                <div className="w-10 h-10 rounded-xl bg-[#071120] text-[#22C55E] flex items-center justify-center">
+                <div className="w-10 h-10 rounded-xl bg-[#0A1733] text-[#5B94FF] flex items-center justify-center">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
-                <h3 className="text-xl font-bold text-[#071120]">
+                <h3 className="text-xl font-bold text-[#0A1733]">
                   Benefits for Technicians
                 </h3>
               </div>
-              <ul className="space-y-3.5 text-sm text-slate-600 leading-relaxed">
+              <ul className="space-y-3.5 text-sm text-[#5A6A85] leading-relaxed">
                 <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-1" />
+                  <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0 mt-1" />
                   <span>
-                    <strong className="text-slate-900">Dedicated Professional Presence:</strong> Highlight years of experience, supported brands, and chip-level or modular specialties.
+                    <strong className="text-[#0A1733]">Dedicated Professional Presence:</strong> Highlight years of experience, supported brands, and chip-level or modular specialties.
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-1" />
+                  <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0 mt-1" />
                   <span>
-                    <strong className="text-slate-900">Custom Radius & Working Hours:</strong> Control your kilometre coverage area, weekly schedule, and live booking toggle.
+                    <strong className="text-[#0A1733]">Custom Radius & Working Hours:</strong> Control your kilometre coverage area, weekly schedule, and live booking toggle.
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-1" />
+                  <CheckCircle2 className="w-4 h-4 text-[#2B74FF] shrink-0 mt-1" />
                   <span>
-                    <strong className="text-slate-900">Direct Offline Settlement:</strong> Customers pay you directly upon inspection with zero platform commission deductions.
+                    <strong className="text-[#0A1733]">Direct Offline Settlement:</strong> Customers pay you directly upon inspection with zero platform commission deductions.
                   </span>
                 </li>
               </ul>
@@ -526,11 +548,13 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
       {/* VERIFIED CUSTOMER REVIEWS */}
       {reviews.length > 0 && (
-        <section className="py-16 bg-[#F8FAFC] border-b border-slate-200/70">
+        <section className="py-16 bg-[#F3F6FB] border-b border-[#DDE5F0]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl mb-8">
-              <p className="text-sm font-semibold text-[#16A34A]">Customer feedback</p>
-              <h2 className="mt-1.5 text-3xl font-extrabold text-[#071120] tracking-tight">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#2B74FF]">
+                Customer feedback
+              </p>
+              <h2 className="mt-2 text-3xl font-extrabold text-[#0A1733] tracking-tight">
                 Verified repair reviews
               </h2>
             </div>
@@ -538,10 +562,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
               {reviews.map((rev) => (
                 <div
                   key={rev.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col justify-between"
+                  className="bg-white rounded-2xl border border-[#DDE5F0] p-6 flex flex-col justify-between"
                 >
                   <div>
-                    <div className="flex items-center gap-2 text-xs text-slate-600">
+                    <div className="flex items-center gap-2 text-xs text-[#5A6A85]">
                       <span className="inline-flex items-center gap-1 font-semibold text-amber-600">
                         <Star className="w-3.5 h-3.5 fill-current" />
                         <span className="font-mono tabular-nums">{rev.rating}/5</span>
@@ -551,12 +575,12 @@ export const LandingView: React.FC<LandingViewProps> = ({
                         {rev.deviceBrand} ({rev.repairProblem})
                       </span>
                     </div>
-                    <p className="mt-3 text-sm text-slate-700 leading-relaxed">
+                    <p className="mt-3 text-sm text-[#2C3E5D] leading-relaxed">
                       “{rev.review}”
                     </p>
                   </div>
-                  <div className="mt-4 pt-3 border-t border-slate-200 text-xs text-slate-500">
-                    <span className="font-semibold text-slate-800">{rev.customerLabel}</span>
+                  <div className="mt-4 pt-3 border-t border-[#E9EFF7] text-xs text-[#5A6A85]">
+                    <span className="font-semibold text-[#0A1733]">{rev.customerLabel}</span>
                     <span> · {rev.city}</span>
                   </div>
                 </div>
@@ -566,29 +590,55 @@ export const LandingView: React.FC<LandingViewProps> = ({
         </section>
       )}
 
+      {/* CONTACT SUPPORT SECTION */}
+      <section
+        id="contact-support"
+        className="py-20 bg-white border-b border-[#DDE5F0] scroll-mt-20"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-2xl mb-10">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#2B74FF]">
+              Contact Support
+            </p>
+            <h2 className="mt-2 text-3xl sm:text-4xl font-extrabold text-[#0A1733] tracking-tight">
+              Need help? Talk directly to our team
+            </h2>
+            <p className="mt-2.5 text-base text-[#5A6A85]">
+              Questions about a repair complaint, account confirmation, or Twilio OTP login? Email our admin desk or send a ticket right here.
+            </p>
+          </div>
+
+          <ContactSupportSection
+            defaultName={profile?.fullName || ''}
+            defaultEmail={profile?.email || ''}
+            defaultPhone={profile?.phone || ''}
+          />
+        </div>
+      </section>
+
       {/* FINAL REGISTRATION CTA BANNER */}
-      <section className="bg-[#071120] text-white py-16">
+      <section className="bg-[#0A1733] text-white py-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="max-w-2xl">
             <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
               Need a repair or ready to grow your local workshop?
             </h2>
-            <p className="mt-2 text-sm sm:text-base text-slate-300">
-              Register on Fixora as a customer in seconds with mobile OTP verification, or onboard as an independent technician.
+            <p className="mt-2 text-sm sm:text-base text-[#C5D1E2]">
+              Register on FIXONIX as a customer in seconds, or onboard as an independent verified technician.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4 shrink-0">
             <button
               type="button"
               onClick={() => onNavigate('customer-auth', 'signup')}
-              className="px-6 py-3.5 text-sm font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              className="px-6 py-3.5 text-sm font-semibold text-white bg-[#2B74FF] hover:bg-[#1D5FE0] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
             >
               Continue as Customer
             </button>
             <button
               type="button"
               onClick={() => onNavigate('technician-onboarding')}
-              className="px-6 py-3.5 text-sm font-semibold text-[#071120] bg-white hover:bg-slate-100 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              className="px-6 py-3.5 text-sm font-semibold text-[#0A1733] bg-white hover:bg-[#F3F6FB] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
             >
               Join as Technician
             </button>

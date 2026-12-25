@@ -1,20 +1,91 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
+  /* FIXONIX Official Brand Identity Colors */
+  --color-midnight-navy: #0a1733;
+  --color-midnight-deep: #061024;
+  --color-midnight-soft: #172744;
+
+  --color-fix-blue: #2b74ff;
+  --color-fix-blue-hover: #1d5fe0;
+  --color-fix-blue-soft: #eaf1ff;
+  --color-fix-blue-border: #bdd4ff;
+
+  --color-cloud: #f3f6fb;
+  --color-steel: #5a6a85;
+  --color-steel-light: #8a98b0;
+  --color-hairline: #dde5f0;
+
+  /* Typography */
+  --font-display: "Sora", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Harmonize legacy emerald utility classes to FIXONIX Fix Blue / Navy palette */
+  --color-emerald-50: #eaf1ff;
+  --color-emerald-100: #d6e5ff;
+  --color-emerald-200: #bdd4ff;
+  --color-emerald-300: #8fb6ff;
+  --color-emerald-400: #5b94ff;
+  --color-emerald-500: #2b74ff;
+  --color-emerald-600: #2b74ff;
+  --color-emerald-700: #1a58d6;
+  --color-emerald-800: #123e9c;
+  --color-emerald-900: #0a1733;
+  --color-emerald-950: #061024;
 }
 
 @layer base {
-  body {
-    font-family: var(--font-sans);
-    color: #0f172a;
-    background-color: #f8fafc;
+  html {
+    scroll-behavior: smooth;
+    background-color: #f3f6fb;
+    color: #0a1733;
   }
 
-  h1, h2, h3, h4 {
+  body {
+    font-family: var(--font-sans);
+    color: #0a1733;
+    background-color: #f3f6fb;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, h5 {
     font-family: var(--font-display);
+    color: #0a1733;
     text-wrap: balance;
+    letter-spacing: -0.025em;
+  }
+}
+
+@layer components {
+  .fixonix-hero-surface {
+    background:
+      radial-gradient(ellipse 60% 55% at 10% 0%, rgba(43, 116, 255, 0.11) 0%, rgba(243, 246, 251, 0) 70%),
+      radial-gradient(ellipse 45% 40% at 95% 20%, rgba(43, 116, 255, 0.06) 0%, rgba(243, 246, 251, 0) 70%),
+      linear-gradient(180deg, #ffffff 0%, #f3f6fb 100%);
+  }
+
+  .fixonix-btn {
+    background-color: #2b74ff;
+    color: #ffffff;
+    font-weight: 600;
+    border-radius: 0.75rem;
+    transition: background-color 180ms ease, box-shadow 180ms ease, transform 120ms ease;
+  }
+
+  .fixonix-btn:hover:not(:disabled),
+  .fixonix-btn:focus-visible:not(:disabled) {
+    background-color: #1d5fe0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

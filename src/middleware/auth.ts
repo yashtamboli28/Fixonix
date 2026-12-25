@@ -7,12 +7,24 @@ export interface VerifiedIdentity {
   email?: string;
   phone?: string;
   name?: string;
-  authMethod: 'firebase' | 'phone_otp';
+  authMethod: 'firebase' | 'phone_otp' | 'supabase';
 }
 
 export interface AuthRequest extends Request {
   authIdentity?: VerifiedIdentity;
 }
+
+// Supabase project endpoint used to verify access tokens issued by Supabase Email & Twilio SMS OTP Auth
+const SUPABASE_AUTH_URL = (
+  process.env.VITE_SUPABASE_URL ||
+  process.env.SUPABASE_URL ||
+  'https://udymulruitfntqeemszg.supabase.co'
+).replace(/\/rest\/v1\/?$/, '');
+
+const SUPABASE_PUBLIC_KEY =
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  'sb_publishable_FjYqO_lq4kglH07GuqDUTA_YJLJHJQK';
 
 // Ephemeral in-memory secret and OTP store (never persisted to database tables per security rules)
 const SESSION_SECRET = crypto.randomBytes(32).toString('hex');
@@ -25,7 +37,7 @@ interface OtpChallenge {
 
 const otpChallenges = new Map<string, OtpChallenge>();
 
-// Configured controlled demo fixed OTP (supports test phone numbers & demo mode without sending live SMS)
+// Configured controlled demo fixed OTP (supports fallback test phone numbers)
 const DEMO_FIXED_OTP = '123456';
 
 function hashValue(val: string): string {
@@ -103,6 +115,30 @@ function verifyPhoneSessionToken(token: string): { phone: string } | null {
   }
 }
 
+async function verifySupabaseAccessToken(token: string): Promise<VerifiedIdentity | null> {
+  try {
+    const resp = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        apikey: SUPABASE_PUBLIC_KEY,
+      },
+    });
+    if (!resp.ok) return null;
+    const user: any = await resp.json();
+    if (!user?.id) return null;
+    return {
+      uid: `supabase:${user.id}`,
+      email: user.email || undefined,
+      phone: user.phone || user.user_metadata?.phone || undefined,
+      name: user.user_metadata?.full_name || undefined,
+      authMethod: 'supabase',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const requireAuth = async (
   req: AuthRequest,
   res: Response,
@@ -116,7 +152,7 @@ export const requireAuth = async (
 
   const token = authHeader.slice('Bearer '.length).trim();
 
-  // Check if Phone OTP session token
+  // 1. Check Phone OTP HMAC session token
   if (token.startsWith('otp.')) {
     const phoneData = verifyPhoneSessionToken(token);
     if (!phoneData) {
@@ -132,7 +168,15 @@ export const requireAuth = async (
     return;
   }
 
-  // Otherwise verify Firebase ID token via firebase-admin
+  // 2. Check Supabase Auth JWT (Email confirmation & Twilio SMS OTP)
+  const supabaseIdentity = await verifySupabaseAccessToken(token);
+  if (supabaseIdentity) {
+    req.authIdentity = supabaseIdentity;
+    next();
+    return;
+  }
+
+  // 3. Fallback to Firebase ID token verification via firebase-admin
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     req.authIdentity = {
@@ -144,7 +188,7 @@ export const requireAuth = async (
     };
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
+    console.error('Error verifying authentication token:', error);
     res.status(401).json({ error: 'Unauthorized: Invalid authentication token' });
   }
 };

@@ -48,7 +48,7 @@ export const ProblemIconBadge: React.FC<ProblemIconBadgeProps> = ({ problem }) =
   }
 
   return (
-    <span className="w-11 h-11 rounded-full bg-[#DCFCE7] text-[#16A34A] flex items-center justify-center shrink-0">
+    <span className="w-11 h-11 rounded-xl bg-[#EAF1FF] text-[#2B74FF] flex items-center justify-center shrink-0">
       <IconComponent className="w-5 h-5" />
     </span>
   );

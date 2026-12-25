@@ -16,6 +16,7 @@ interface CustomerAuthViewProps {
 export const CustomerAuthView: React.FC<CustomerAuthViewProps> = ({
   initialMode = 'signup',
   authRole = 'customer',
+  onSuccessRedirect,
   onNavigate,
 }) => {
   const [mode, setMode] = useState<'signup' | 'login'>(
@@ -55,6 +56,7 @@ export const CustomerAuthView: React.FC<CustomerAuthViewProps> = ({
         initialEmail={prefillEmail}
         showSignupSuccess={showSignupSuccess}
         onSwitchToSignUp={handleSwitchToSignUp}
+        onSuccessRedirect={onSuccessRedirect}
         onNavigate={onNavigate}
       />
     );
@@ -63,6 +65,7 @@ export const CustomerAuthView: React.FC<CustomerAuthViewProps> = ({
   return (
     <SignUpView
       onSwitchToSignIn={handleSwitchToSignIn}
+      onSuccessRedirect={onSuccessRedirect}
       onNavigate={onNavigate}
     />
   );

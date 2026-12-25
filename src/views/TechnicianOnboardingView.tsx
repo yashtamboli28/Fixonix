@@ -3,12 +3,16 @@ import {
   ArrowLeft,
   CheckCircle2,
   LocateFixed,
+  Mail,
   Phone,
+  Smartphone,
   Upload,
 } from 'lucide-react';
 import { apiRequest, compressImageFile } from '../lib/api';
 import { INDIAN_CITY_COORDINATES } from '../lib/geo';
 import { useAuth } from '../context/AuthContext';
+import { supabase } from '../supabaseClient';
+import { EmailConfirmationModal } from '../components/EmailConfirmationModal';
 import {
   DAYS_OF_WEEK,
   LAPTOP_REPAIR_PROBLEMS,
@@ -28,8 +32,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
   const {
     isAuthenticated,
     profile,
-    signInWithGoogle,
-    applyOtpLoginBundle,
+    syncSupabaseAccount,
     refreshAccount,
   } = useAuth();
 
@@ -38,15 +41,18 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Step 1: Personal & OTP Auth
+  // Step 1: Personal & Dual Auth (Twilio Mobile OTP or Email Confirmation)
+  const [authChannel, setAuthChannel] = useState<'phone' | 'email'>('phone');
   const [fullName, setFullName] = useState(profile?.fullName || '');
   const [mobileDigits, setMobileDigits] = useState(
     profile?.phone ? profile.phone.replace(/^\+91/, '') : ''
   );
+  const [password, setPassword] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [phoneVerified, setPhoneVerified] = useState<boolean>(isAuthenticated);
-  const [demoHint, setDemoHint] = useState<string | null>(null);
+  const [otpNotice, setOtpNotice] = useState<string | null>(null);
+  const [confirmModalEmail, setConfirmModalEmail] = useState<string | null>(null);
   const [email, setEmail] = useState(profile?.email || '');
   const [gender, setGender] = useState(profile?.gender || '');
   const [profileImage, setProfileImage] = useState<string>('');
@@ -119,8 +125,13 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
 
   const handleSendOtp = async () => {
     setError(null);
+    setOtpNotice(null);
     if (!fullName.trim()) {
       setError('Please enter your full name before requesting OTP.');
+      return;
+    }
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Please enter a valid email address before requesting OTP.');
       return;
     }
     if (!/^\d{10}$/.test(mobileDigits)) {
@@ -129,14 +140,28 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
     }
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ demoNotice: string }>('/api/auth/send-otp', {
-        method: 'POST',
-        body: JSON.stringify({ phone: formattedPhone }),
+      const { error: otpError } = await supabase.auth.signInWithOtp({
+        phone: formattedPhone,
+        options: {
+          data: {
+            full_name: fullName.trim(),
+            email: email.trim(),
+            phone: formattedPhone,
+            role: 'technician',
+          },
+        },
       });
+      if (otpError) {
+        setError(otpError.message);
+        return;
+      }
       setOtpSent(true);
-      setDemoHint(res.demoNotice);
+      setOtpCode('');
+      setOtpNotice(
+        `OTP request accepted for ${formattedPhone}. Check your SMS inbox and enter the 6-digit code before it expires (usually 60s).`
+      );
     } catch (err: any) {
-      setError(err.message || 'Could not send OTP.');
+      setError(err.message || 'Could not send Twilio SMS OTP.');
     } finally {
       setSubmitting(false);
     }
@@ -144,36 +169,31 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
 
   const handleVerifyOtp = async () => {
     setError(null);
-    if (!/^\d{6}$/.test(otpCode.trim())) {
-      setError('Enter the 6-digit OTP code.');
+    const cleanedOtp = otpCode.replace(/\D/g, '');
+    if (!/^\d{6}$/.test(cleanedOtp)) {
+      setError('Enter the exact 6-digit OTP code.');
       return;
     }
     setSubmitting(true);
     try {
-      const res = await apiRequest<{
-        sessionToken: string;
-        profile: any;
-        addresses: any[];
-        technicianProfile: any;
-        savedTechnicianIds: string[];
-      }>('/api/auth/verify-otp', {
-        method: 'POST',
-        body: JSON.stringify({
-          phone: formattedPhone,
-          otp: otpCode.trim(),
-          fullName: fullName.trim(),
-          email: email.trim() || undefined,
-          requestedRole: 'technician',
-        }),
+      const { data, error: verifyError } = await supabase.auth.verifyOtp({
+        phone: formattedPhone,
+        token: cleanedOtp,
+        type: 'sms',
       });
-      applyOtpLoginBundle(res.sessionToken, {
-        profile: res.profile,
-        addresses: res.addresses,
-        technicianProfile: res.technicianProfile,
-        savedTechnicianIds: res.savedTechnicianIds,
-      });
+      if (verifyError) {
+        setError(
+          `${verifyError.message} — If you did not receive the SMS on +91, check Twilio Messaging Logs for trial/India DLT blocks or switch to Email Verification.`
+        );
+        return;
+      }
+      if (!data?.session) {
+        setError('Invalid or expired OTP. Please try again.');
+        return;
+      }
+      const bundle = await syncSupabaseAccount(data.user, 'technician');
       setPhoneVerified(true);
-      if (res.technicianProfile) {
+      if (bundle?.technicianProfile) {
         onNavigate('technician-dashboard');
       }
     } catch (err: any) {
@@ -183,20 +203,49 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
     }
   };
 
-  const handleGoogleAuth = async () => {
+  const handleEmailSignUp = async () => {
     setError(null);
+    if (!fullName.trim()) {
+      setError('Full name is required.');
+      return;
+    }
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('A valid email address is required.');
+      return;
+    }
+    if (!/^\d{10}$/.test(mobileDigits)) {
+      setError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const bundle = await signInWithGoogle();
-      setPhoneVerified(true);
-      if (bundle.profile?.fullName && !fullName) {
-        setFullName(bundle.profile.fullName);
+      const normalizedEmail = email.trim();
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: {
+          data: {
+            full_name: fullName.trim(),
+            phone: formattedPhone,
+            role: 'technician',
+          },
+        },
+      });
+      if (signUpError) {
+        setError(signUpError.message);
+        return;
       }
-      if (bundle.technicianProfile) {
-        onNavigate('technician-dashboard');
+      if (data?.session) {
+        await supabase.auth.signOut();
       }
+      setConfirmModalEmail(normalizedEmail);
     } catch (err: any) {
-      setError(err.message || 'Google authentication failed.');
+      setError(err.message || 'Email signup failed.');
     } finally {
       setSubmitting(false);
     }
@@ -245,12 +294,18 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
   const validateCurrentStep = (): boolean => {
     setError(null);
     if (step === 1) {
-      if (!fullName.trim()) {
-        setError('Full name is required.');
+      if (!fullName.trim() || !gender.trim() || !email.trim() || !profileImage) {
+        setError(
+          'All personal fields are required: Full Name, Gender, Email Address, and Profile Photograph.'
+        );
+        return false;
+      }
+      if (!/^\d{10}$/.test(mobileDigits)) {
+        setError('Please enter a valid 10-digit Indian mobile number.');
         return false;
       }
       if (!phoneVerified && !isAuthenticated) {
-        setError('Please verify your mobile number via OTP (or Google Sign-In) before continuing.');
+        setError('Please verify your mobile number via Twilio OTP or confirm your email account before continuing.');
         return false;
       }
     }
@@ -265,12 +320,20 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
       }
     }
     if (step === 3) {
-      if (hasShop && (!shopName.trim() || !shopAddress.trim())) {
-        setError('Please enter your physical shop name and shop address.');
+      if (
+        hasShop &&
+        (!shopName.trim() ||
+          !shopLocation.trim() ||
+          !shopAddress.trim() ||
+          !shopContact.trim())
+      ) {
+        setError(
+          'All shop fields are required: Shop Name, Shop Locality/Landmark, Complete Shop Address, and Shop Contact Details.'
+        );
         return false;
       }
-      if (!hasShop && !independentCoverageAreas.trim() && !serviceArea.trim()) {
-        setError('Please specify the localities where you provide repairs.');
+      if (!hasShop && !independentCoverageAreas.trim()) {
+        setError('Please specify the neighbourhoods / areas where you provide repairs.');
         return false;
       }
     }
@@ -281,8 +344,8 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
       }
     }
     if (step === 5) {
-      if (workingDays.length === 0) {
-        setError('Please select at least one working day.');
+      if (workingDays.length === 0 || !breakTime.trim()) {
+        setError('Please select at least one working day and enter your break time.');
         return false;
       }
     }
@@ -420,8 +483,8 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
 
       <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-8">
         <div className="pb-6 border-b border-slate-200">
-          <h1 className="text-2xl font-bold text-slate-900">
-            Join Fixora as a Repair Technician
+          <h1 className="text-2xl font-bold text-[#0A1733]">
+            Join FIXONIX as a Repair Technician
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Complete the 6-step onboarding profile to receive nearby mobile and laptop repair requests.
@@ -475,14 +538,15 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Gender (Optional)
+                  Gender *
                 </label>
                 <select
+                  required
                   value={gender}
                   onChange={(e) => setGender(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
                 >
-                  <option value="">Prefer not to say</option>
+                  <option value="">Select gender</option>
                   <option value="Male">Male</option>
                   <option value="Female">Female</option>
                   <option value="Other">Other</option>
@@ -493,10 +557,11 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Email Address (Optional)
+                  Email Address *
                 </label>
                 <input
                   type="email"
+                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="workshop@example.com"
@@ -506,14 +571,15 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Profile Photograph (Optional)
+                  Profile Photograph *
                 </label>
-                <label className="flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer">
-                  <Upload className="w-4 h-4 text-emerald-700" />
-                  <span>{profileImage ? 'Photo Attached (Change)' : 'Upload Photo'}</span>
+                <label className="flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-[#0A1733] bg-[#F3F6FB] hover:bg-[#EAF1FF] border border-[#C5D1E2] rounded-lg cursor-pointer">
+                  <Upload className="w-4 h-4 text-[#2B74FF]" />
+                  <span>{profileImage ? 'Photo Attached (Change)' : 'Upload Photo *'}</span>
                   <input
                     type="file"
                     accept="image/*"
+                    required
                     onChange={handlePhotoUpload}
                     className="hidden"
                   />
@@ -521,14 +587,14 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
               </div>
             </div>
 
-            {/* Mobile OTP or Google Auth Box */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-slate-800">
-                  Mobile Number & OTP Verification *
+            {/* Dual Verification Box: Twilio Mobile OTP or Email Confirmation */}
+            <div className="p-4 rounded-xl border border-[#DDE5F0] bg-[#F3F6FB] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-[#0A1733]">
+                  Account Verification (Twilio SMS OTP or Email Confirmation) *
                 </div>
                 {(phoneVerified || isAuthenticated) && (
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2B74FF]">
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Identity Verified</span>
                   </span>
@@ -537,85 +603,134 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
 
               {!phoneVerified && !isAuthenticated ? (
                 <>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <div className="flex flex-1 gap-2">
-                      <span className="px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg">
-                        +91
-                      </span>
-                      <input
-                        type="tel"
-                        maxLength={10}
-                        value={mobileDigits}
-                        onChange={(e) =>
-                          setMobileDigits(e.target.value.replace(/\D/g, ''))
-                        }
-                        placeholder="10-digit mobile number"
-                        className="flex-1 px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-600"
-                      />
-                    </div>
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      disabled={submitting}
-                      onClick={handleSendOtp}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      onClick={() => {
+                        setAuthChannel('phone');
+                        setError(null);
+                      }}
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold border inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                        authChannel === 'phone'
+                          ? 'bg-[#EAF1FF] border-[#2B74FF] text-[#0A1733]'
+                          : 'bg-white border-[#DDE5F0] text-[#5A6A85]'
+                      }`}
                     >
-                      <Phone className="w-3.5 h-3.5" />
-                      <span>{otpSent ? 'Resend OTP' : 'Send OTP'}</span>
+                      <Smartphone className="w-3.5 h-3.5 text-[#2B74FF]" />
+                      <span>Twilio Mobile OTP</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthChannel('email');
+                        setError(null);
+                      }}
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold border inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                        authChannel === 'email'
+                          ? 'bg-[#EAF1FF] border-[#2B74FF] text-[#0A1733]'
+                          : 'bg-white border-[#DDE5F0] text-[#5A6A85]'
+                      }`}
+                    >
+                      <Mail className="w-3.5 h-3.5 text-[#2B74FF]" />
+                      <span>Email Verification</span>
                     </button>
                   </div>
 
-                  {demoHint && (
-                    <p className="text-xs text-emerald-800 font-medium">{demoHint}</p>
-                  )}
+                  <div className="flex flex-1 gap-2">
+                    <span className="px-3 py-2 text-sm font-mono bg-white border border-[#C5D1E2] text-[#0A1733] rounded-lg">
+                      +91
+                    </span>
+                    <input
+                      type="tel"
+                      required
+                      maxLength={10}
+                      value={mobileDigits}
+                      onChange={(e) =>
+                        setMobileDigits(e.target.value.replace(/\D/g, '').slice(0, 10))
+                      }
+                      placeholder="10-digit mobile number *"
+                      className="flex-1 px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#C5D1E2] text-[#0A1733] rounded-lg focus:outline-none focus:border-[#2B74FF]"
+                    />
+                  </div>
 
-                  {otpSent && (
-                    <div className="flex gap-2">
+                  {authChannel === 'phone' ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={handleSendOtp}
+                        className="w-full sm:w-auto px-4 py-2 bg-[#2B74FF] hover:bg-[#1D5FE0] text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>{otpSent ? 'Resend Twilio OTP' : 'Send Twilio SMS OTP'}</span>
+                      </button>
+
+                      {otpNotice && (
+                        <p className="text-xs text-[#1A58D6] font-medium">{otpNotice}</p>
+                      )}
+
+                      {otpSent && (
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            maxLength={6}
+                            value={otpCode}
+                            onChange={(e) =>
+                              setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                            }
+                            placeholder="Enter 6-digit Twilio OTP"
+                            className="flex-1 px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#C5D1E2] text-[#0A1733] rounded-lg focus:outline-none focus:border-[#2B74FF]"
+                          />
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={handleVerifyOtp}
+                            className="px-4 py-2 bg-[#2B74FF] hover:bg-[#1D5FE0] text-white text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors"
+                          >
+                            Verify OTP
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="space-y-3">
                       <input
-                        type="text"
-                        maxLength={6}
-                        value={otpCode}
-                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                        placeholder="Enter 6-digit OTP (123456)"
-                        className="flex-1 px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg"
+                        type="password"
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Create password (min. 6 characters) *"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#C5D1E2] text-[#0A1733] rounded-lg focus:outline-none focus:border-[#2B74FF]"
                       />
                       <button
                         type="button"
                         disabled={submitting}
-                        onClick={handleVerifyOtp}
-                        className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+                        onClick={handleEmailSignUp}
+                        className="px-4 py-2 bg-[#2B74FF] hover:bg-[#1D5FE0] text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
-                        Verify OTP
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Send Confirmation Email</span>
                       </button>
                     </div>
                   )}
-
-                  <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                    <span className="text-xs text-slate-500">
-                      Or verify identity using Google Sign-In:
-                    </span>
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={handleGoogleAuth}
-                      className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-800 cursor-pointer"
-                    >
-                      Verify with Google
-                    </button>
-                  </div>
                 </>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-slate-600 mb-1">
-                      Contact Mobile Number (+91)
+                    <label className="block text-xs text-[#5A6A85] font-semibold mb-1">
+                      Contact Mobile Number (+91) *
                     </label>
                     <input
                       type="tel"
+                      required
                       maxLength={10}
                       value={mobileDigits}
-                      onChange={(e) => setMobileDigits(e.target.value.replace(/\D/g, ''))}
+                      onChange={(e) =>
+                        setMobileDigits(e.target.value.replace(/\D/g, '').slice(0, 10))
+                      }
                       placeholder="9876543210"
-                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg"
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#C5D1E2] text-[#0A1733] rounded-lg focus:outline-none focus:border-[#2B74FF]"
                     />
                   </div>
                 </div>
@@ -845,16 +960,17 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Shop Contact Details (Optional — shared only on accepted bookings)
-                  </label>
-                  <input
-                    type="text"
-                    value={shopContact}
-                    onChange={(e) => setShopContact(e.target.value)}
-                    placeholder="Landline or desk number"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                  />
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Shop Contact Details * (shared only on accepted bookings)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={shopContact}
+                      onChange={(e) => setShopContact(e.target.value)}
+                      placeholder="Landline or desk number"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
                 </div>
               </div>
             ) : (
@@ -987,7 +1103,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
                 type="text"
                 value={customBrands}
                 onChange={(e) => setCustomBrands(e.target.value)}
-                placeholder="Additional brands (comma-separated, optional)"
+                placeholder="Additional brands (comma-separated, e.g. Vivo, Realme)"
                 className="mt-2 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
             </div>
@@ -1101,10 +1217,11 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Break Time (Optional)
+                  Break Time *
                 </label>
                 <input
                   type="text"
+                  required
                   value={breakTime}
                   onChange={(e) => setBreakTime(e.target.value)}
                   placeholder="e.g. 13:30 - 14:15"
@@ -1226,6 +1343,19 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
           )}
         </div>
       </div>
+
+      <EmailConfirmationModal
+        isOpen={Boolean(confirmModalEmail)}
+        email={confirmModalEmail || ''}
+        title="Confirm your technician email"
+        message="FIXONIX has sent a confirmation email to your mail ID. Please confirm your email address, then log in as a Technician to continue onboarding."
+        buttonLabel="Go to Technician Login"
+        onConfirm={() => {
+          setConfirmModalEmail(null);
+          onNavigate('customer-auth', 'technician-login');
+        }}
+        onClose={() => setConfirmModalEmail(null)}
+      />
     </div>
   );
 };

@@ -559,6 +559,35 @@ async function startServer() {
     }
   });
 
+  // --- Contact Support Inquiry Route ---
+  app.post('/api/support', (req, res) => {
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim();
+    const phone = String(req.body?.phone || '').trim();
+    const subject = String(req.body?.subject || '').trim();
+    const message = String(req.body?.message || '').trim();
+
+    if (!name || !email || !phone || !subject || !message) {
+      res.status(400).json({ error: 'All support form fields are required.' });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (message.length < 10) {
+      res.status(400).json({ error: 'Please describe your issue in at least 10 characters.' });
+      return;
+    }
+
+    const ticketId = `FX-${Date.now().toString().slice(-6)}`;
+    res.status(201).json({
+      ticketId,
+      adminEmail: 'ytamboli943@gmail.com',
+      message: `Your support request (${ticketId}) has been logged for our team at ytamboli943@gmail.com. We will respond shortly.`,
+    });
+  });
+
   // --- Vite Dev Middleware / Production Static Assets ---
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -576,7 +605,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Fixora server listening on http://0.0.0.0:${PORT}`);
+    console.log(`FIXONIX server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

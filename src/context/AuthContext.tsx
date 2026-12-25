@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { auth, googleAuthProvider } from '../lib/firebase';
 import { supabase } from '../supabaseClient';
 import { apiRequest, getOtpSessionToken, setOtpSessionToken } from '../lib/api';
@@ -9,7 +10,7 @@ import type {
   UserProfile,
 } from '../types/marketplace';
 
-interface AccountBundleResponse {
+export interface AccountBundleResponse {
   profile: UserProfile | null;
   addresses: CustomerAddress[];
   technicianProfile: OwnTechnicianProfile | null;
@@ -41,6 +42,10 @@ interface AuthContextValue {
     longitude: number;
   } | null) => void;
   signInWithGoogle: () => Promise<AccountBundleResponse>;
+  syncSupabaseAccount: (
+    supaUser?: SupabaseUser | null,
+    preferredRole?: 'customer' | 'technician'
+  ) => Promise<AccountBundleResponse | null>;
   applyOtpLoginBundle: (
     sessionToken: string,
     bundle: AccountBundleResponse
@@ -50,6 +55,26 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+function buildFallbackSupabaseProfile(supaUser: SupabaseUser): UserProfile {
+  return {
+    id: supaUser.id,
+    fullName:
+      supaUser.user_metadata?.full_name ||
+      supaUser.email?.split('@')[0] ||
+      (supaUser.phone ? `User ${supaUser.phone.slice(-4)}` : 'User'),
+    phone: supaUser.phone || supaUser.user_metadata?.phone || '',
+    email: supaUser.email || null,
+    gender: null,
+    role:
+      supaUser.user_metadata?.role === 'technician'
+        ? 'technician'
+        : 'customer',
+    isDemo: false,
+    createdAt: supaUser.created_at,
+    updatedAt: supaUser.updated_at || supaUser.created_at,
+  };
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [loading, setLoading] = useState(true);
@@ -88,68 +113,94 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [applyBundle]);
 
+  const syncSupabaseAccount = useCallback(
+    async (
+      passedUser?: SupabaseUser | null,
+      preferredRole?: 'customer' | 'technician'
+    ): Promise<AccountBundleResponse | null> => {
+      try {
+        const supaUser =
+          passedUser || (await supabase.auth.getUser()).data?.user || null;
+        if (!supaUser) return null;
+
+        setHasSupabaseUser(true);
+        const existing = await apiRequest<AccountBundleResponse>('/api/me');
+        if (existing?.profile) {
+          applyBundle(existing);
+          return existing;
+        }
+
+        const requestedRole =
+          preferredRole ||
+          (supaUser.user_metadata?.role === 'technician'
+            ? 'technician'
+            : 'customer');
+        const fullName =
+          supaUser.user_metadata?.full_name ||
+          supaUser.email?.split('@')[0] ||
+          (supaUser.phone ? `User ${supaUser.phone.slice(-4)}` : 'FIXONIX User');
+        const rawPhone =
+          supaUser.phone || supaUser.user_metadata?.phone || undefined;
+
+        const synced = await apiRequest<AccountBundleResponse>('/api/me/sync', {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName,
+            phone: rawPhone,
+            email: supaUser.email || undefined,
+            requestedRole,
+          }),
+        });
+        applyBundle(synced);
+        return synced;
+      } catch {
+        // Fallback so Supabase users still stay signed in even if backend sync fails temporarily
+        const supaUser =
+          passedUser || (await supabase.auth.getSession()).data?.session?.user;
+        if (supaUser) {
+          setProfile((prev) => prev || buildFallbackSupabaseProfile(supaUser));
+        }
+        return null;
+      }
+    },
+    [applyBundle]
+  );
+
   useEffect(() => {
-    // Sync Supabase Auth session state
-    supabase.auth.getSession().then(({ data }) => {
+    let active = true;
+
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (!active) return;
       const supaUser = data?.session?.user;
       if (supaUser) {
         setHasSupabaseUser(true);
-        setProfile((prev) =>
-          prev || {
-            id: supaUser.id,
-            fullName:
-              supaUser.user_metadata?.full_name ||
-              supaUser.email?.split('@')[0] ||
-              'User',
-            phone: supaUser.phone || '',
-            email: supaUser.email || null,
-            gender: null,
-            role:
-              supaUser.user_metadata?.role === 'technician'
-                ? 'technician'
-                : 'customer',
-            isDemo: false,
-            createdAt: supaUser.created_at,
-            updatedAt: supaUser.updated_at || supaUser.created_at,
-          }
-        );
+        setProfile((prev) => prev || buildFallbackSupabaseProfile(supaUser));
+        await syncSupabaseAccount(supaUser);
       }
     });
 
     const { data: supaListener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      async (_event, session) => {
+        if (!active) return;
         const supaUser = session?.user;
         if (supaUser) {
           setHasSupabaseUser(true);
-          setProfile((prev) =>
-            prev || {
-              id: supaUser.id,
-              fullName:
-                supaUser.user_metadata?.full_name ||
-                supaUser.email?.split('@')[0] ||
-                'User',
-              phone: supaUser.phone || '',
-              email: supaUser.email || null,
-              gender: null,
-              role:
-                supaUser.user_metadata?.role === 'technician'
-                  ? 'technician'
-                  : 'customer',
-              isDemo: false,
-              createdAt: supaUser.created_at,
-              updatedAt: supaUser.updated_at || supaUser.created_at,
-            }
-          );
+          setProfile((prev) => prev || buildFallbackSupabaseProfile(supaUser));
+          await syncSupabaseAccount(supaUser);
         } else {
           setHasSupabaseUser(false);
           if (!auth.currentUser && !getOtpSessionToken()) {
             setProfile(null);
+            setAddresses([]);
+            setTechnicianProfile(null);
+            setSavedTechnicianIds([]);
           }
         }
       }
     );
 
     const unsubscribeFirebase = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
       if (user) {
         setHasFirebaseUser(true);
         setFirebaseEmail(user.email);
@@ -169,10 +220,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => {
+      active = false;
       supaListener.subscription.unsubscribe();
       unsubscribeFirebase();
     };
-  }, [applyBundle]);
+  }, [applyBundle, syncSupabaseAccount]);
 
   const signInWithGoogle = async (): Promise<AccountBundleResponse> => {
     const cred = await signInWithPopup(auth, googleAuthProvider);
@@ -230,6 +282,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         guestLocation,
         setGuestLocation,
         signInWithGoogle,
+        syncSupabaseAccount,
         applyOtpLoginBundle,
         refreshAccount,
         logout,

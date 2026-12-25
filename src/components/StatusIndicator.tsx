@@ -20,22 +20,22 @@ export const BookingStatusText: React.FC<{ status: BookingStatus }> = ({ status 
       );
     case 'Accepted':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A58D6]">
           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           <span>Accepted & Scheduled</span>
         </span>
       );
     case 'In Progress':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2B74FF]">
           <Wrench className="w-3.5 h-3.5 shrink-0" />
           <span>Repair In Progress</span>
         </span>
       );
     case 'Completed':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0A1733]">
+          <CheckCircle2 className="w-3.5 h-3.5 text-[#2B74FF] shrink-0" />
           <span>Repair Completed</span>
         </span>
       );
@@ -48,7 +48,7 @@ export const BookingStatusText: React.FC<{ status: BookingStatus }> = ({ status 
       );
     case 'Cancelled':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5A6A85]">
           <AlertCircle className="w-3.5 h-3.5 shrink-0" />
           <span>Cancelled</span>
         </span>
@@ -59,7 +59,7 @@ export const BookingStatusText: React.FC<{ status: BookingStatus }> = ({ status 
 export const VerificationStatusText: React.FC<{ status: string }> = ({ status }) => {
   if (status === 'approved') {
     return (
-      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2B74FF]">
         <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
         <span>Admin Approved</span>
       </span>

@@ -27,6 +27,10 @@ import { BookingStatusText } from '../components/StatusIndicator';
 import { TechnicianCard } from '../components/TechnicianCard';
 import { TechnicianProfileModal } from '../components/TechnicianProfileModal';
 import { ProblemIconBadge } from '../components/ProblemIconBadge';
+import {
+  ADMIN_SUPPORT_EMAIL,
+  ContactSupportSection,
+} from '../components/ContactSupportSection';
 import type { AppView } from '../components/Navbar';
 
 interface CustomerDashboardViewProps {
@@ -46,7 +50,7 @@ interface CustomerDashboardViewProps {
 }
 
 export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
-  initialTab = 'overview',
+  initialTab = 'book',
   preselectedDevice,
   preselectedProblem,
   preselectedTechnician,
@@ -178,10 +182,16 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
 
   const handleFindMatchingTechnicians = async () => {
     setNotice(null);
-    if (!deviceBrand.trim() || !problemDescription.trim() || !serviceAddressInput.trim()) {
+    if (
+      !deviceBrand.trim() ||
+      !deviceModel.trim() ||
+      !problemDescription.trim() ||
+      !problemPhoto ||
+      !serviceAddressInput.trim()
+    ) {
       setNotice({
         type: 'error',
-        text: 'Please enter the device brand, problem description, and service address before finding technicians.',
+        text: 'All fields are required: please enter device brand, device model, problem description, upload a device/problem photo, and confirm your service address.',
       });
       return;
     }
@@ -370,7 +380,7 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
 
           {[
             { id: 'overview', label: 'Dashboard Overview', icon: Smartphone },
-            { id: 'book', label: 'Book a Repair', icon: Calendar },
+            { id: 'book', label: 'Complaint & Booking', icon: Calendar },
             { id: 'bookings', label: 'Bookings & Tracking', icon: CheckCircle2 },
             { id: 'saved', label: 'Saved Technicians', icon: Bookmark },
             { id: 'profile', label: 'Profile & Location', icon: User },
@@ -574,7 +584,9 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
           {activeTab === 'book' && (
             <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-8 space-y-6">
               <div className="pb-4 border-b border-slate-200">
-                <h1 className="text-xl font-bold text-slate-900">Book a Local Repair</h1>
+                <h1 className="text-xl font-bold text-[#0A1733]">
+                  Register a Complaint & Book a Repair
+                </h1>
                 <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-semibold">
                   {[
                     '01. Select Device',
@@ -675,8 +687,8 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
                         }}
                         className={`px-4 py-3.5 rounded-2xl border flex items-center gap-3.5 text-left text-sm font-semibold transition-all cursor-pointer ${
                           repairProblem === prob
-                            ? 'border-[#16A34A] bg-emerald-50/40 text-[#071120] shadow-xs'
-                            : 'border-slate-200/90 hover:border-[#16A34A] bg-white text-[#071120]'
+                            ? 'border-[#2B74FF] bg-[#EAF1FF] text-[#0A1733]'
+                            : 'border-[#DDE5F0] hover:border-[#2B74FF] bg-white text-[#0A1733]'
                         }`}
                       >
                         <ProblemIconBadge problem={prob} />
@@ -728,10 +740,11 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Device Model (Optional)
+                        Device Model *
                       </label>
                       <input
                         type="text"
+                        required
                         value={deviceModel}
                         onChange={(e) => setDeviceModel(e.target.value)}
                         placeholder="e.g. Galaxy S23, Inspiron 15"
@@ -783,14 +796,15 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Device / Problem Photo (Optional)
+                        Device / Problem Photo *
                       </label>
-                      <label className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer">
-                        <Upload className="w-4 h-4 text-emerald-700" />
-                        <span>{problemPhoto ? 'Photo Attached' : 'Upload Photo'}</span>
+                      <label className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-[#0A1733] bg-[#F3F6FB] hover:bg-[#EAF1FF] border border-[#C5D1E2] rounded-lg cursor-pointer">
+                        <Upload className="w-4 h-4 text-[#2B74FF]" />
+                        <span>{problemPhoto ? 'Photo Attached' : 'Upload Photo *'}</span>
                         <input
                           type="file"
                           accept="image/*"
+                          required
                           onChange={handleProblemPhotoChange}
                           className="hidden"
                         />
@@ -1250,32 +1264,20 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
 
           {/* TAB 6: HELP & SUPPORT */}
           {activeTab === 'support' && (
-            <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-8 space-y-5">
-              <h1 className="text-xl font-bold text-slate-900">Help & Support</h1>
-              <div className="space-y-4 text-sm text-slate-600 leading-relaxed">
-                <div className="p-4 rounded-xl border border-slate-200">
-                  <h3 className="font-bold text-slate-900">
-                    How do repair payments work on Fixora?
-                  </h3>
-                  <p className="mt-1 text-xs">
-                    All bookings use direct offline settlement (“Pay Technician Directly”). Inspect your repaired smartphone or laptop thoroughly before paying via UPI or cash directly to the technician.
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl border border-slate-200">
-                  <h3 className="font-bold text-slate-900">
-                    Is my home address visible to everyone?
-                  </h3>
-                  <p className="mt-1 text-xs">
-                    Never. Your street address is strictly protected and shared only with the approved technician assigned to your booking.
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl border border-slate-200">
-                  <h3 className="font-bold text-slate-900">Need further assistance?</h3>
-                  <p className="mt-1 text-xs">
-                    Contact Fixora Support at <strong>support@fixora.in</strong> (Monday – Saturday, 09:00 AM to 08:00 PM IST).
-                  </p>
-                </div>
+            <div className="space-y-6">
+              <div className="bg-white rounded-2xl border border-[#DDE5F0] p-6">
+                <h1 className="text-xl font-bold text-[#0A1733]">Help & Support</h1>
+                <p className="mt-1 text-xs text-[#5A6A85]">
+                  Reach our admin desk directly at{' '}
+                  <strong className="text-[#0A1733]">{ADMIN_SUPPORT_EMAIL}</strong> or submit your complaint/support ticket below.
+                </p>
               </div>
+              <ContactSupportSection
+                compact
+                defaultName={profile?.fullName || ''}
+                defaultEmail={profile?.email || ''}
+                defaultPhone={profile?.phone || ''}
+              />
             </div>
           )}
         </div>
