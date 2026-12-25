@@ -1,23 +1,46 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft, User, Wrench } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import type { AppView } from '../components/Navbar';
 
 interface SignInViewProps {
   authRole?: 'customer' | 'technician';
+  initialEmail?: string;
+  showSignupSuccess?: boolean;
   onSwitchToSignUp: () => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
 }
 
 export const SignInView: React.FC<SignInViewProps> = ({
   authRole = 'customer',
+  initialEmail = '',
+  showSignupSuccess = false,
   onSwitchToSignUp,
   onNavigate,
 }) => {
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => {
+    if (initialEmail) return initialEmail;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('email') || '';
+  });
   const [password, setPassword] = useState('');
+  const [signupNotice, setSignupNotice] = useState<boolean>(() => {
+    if (showSignupSuccess) return true;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('signup') === 'success';
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialEmail) {
+      setEmail(initialEmail);
+    }
+  }, [initialEmail]);
+
+  useEffect(() => {
+    setSignupNotice(showSignupSuccess);
+  }, [showSignupSuccess]);
 
   const isTechnicianAuth = authRole === 'technician';
 
@@ -27,7 +50,7 @@ export const SignInView: React.FC<SignInViewProps> = ({
     setSubmitting(true);
 
     try {
-      const { error: signInError } = await supabase.auth.signInWithPassword({
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
@@ -37,7 +60,13 @@ export const SignInView: React.FC<SignInViewProps> = ({
         return;
       }
 
-      // Redirect to Home page ("/")
+      // Only redirect when a real session exists after login
+      if (!data?.session) {
+        setError('Check your email and confirm your account before logging in.');
+        return;
+      }
+
+      setSignupNotice(false);
       window.history.pushState({}, '', '/');
       onNavigate('landing');
     } catch (err: any) {
@@ -101,6 +130,12 @@ export const SignInView: React.FC<SignInViewProps> = ({
             >
               Existing Customer Login
             </button>
+          </div>
+        )}
+
+        {signupNotice && (
+          <div className="mt-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium">
+            Your account has been created. Please check your email and verify your address before logging in.
           </div>
         )}
 

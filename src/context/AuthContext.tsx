@@ -142,6 +142,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           );
         } else {
           setHasSupabaseUser(false);
+          if (!auth.currentUser && !getOtpSessionToken()) {
+            setProfile(null);
+          }
         }
       }
     );

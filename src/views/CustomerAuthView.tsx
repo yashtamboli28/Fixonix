@@ -21,16 +21,40 @@ export const CustomerAuthView: React.FC<CustomerAuthViewProps> = ({
   const [mode, setMode] = useState<'signup' | 'login'>(
     authRole === 'technician' ? 'login' : initialMode
   );
+  const [prefillEmail, setPrefillEmail] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('email') || '';
+  });
+  const [showSignupSuccess, setShowSignupSuccess] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('signup') === 'success';
+  });
 
   useEffect(() => {
     setMode(authRole === 'technician' ? 'login' : initialMode);
   }, [initialMode, authRole]);
 
+  const handleSwitchToSignIn = (emailFromSignup?: string, fromSignup = false) => {
+    if (emailFromSignup !== undefined) {
+      setPrefillEmail(emailFromSignup);
+    }
+    setShowSignupSuccess(fromSignup);
+    setMode('login');
+  };
+
+  const handleSwitchToSignUp = () => {
+    setShowSignupSuccess(false);
+    window.history.pushState({}, '', '/signup');
+    setMode('signup');
+  };
+
   if (mode === 'login' || authRole === 'technician') {
     return (
       <SignInView
         authRole={authRole}
-        onSwitchToSignUp={() => setMode('signup')}
+        initialEmail={prefillEmail}
+        showSignupSuccess={showSignupSuccess}
+        onSwitchToSignUp={handleSwitchToSignUp}
         onNavigate={onNavigate}
       />
     );
@@ -38,7 +62,7 @@ export const CustomerAuthView: React.FC<CustomerAuthViewProps> = ({
 
   return (
     <SignUpView
-      onSwitchToSignIn={() => setMode('login')}
+      onSwitchToSignIn={handleSwitchToSignIn}
       onNavigate={onNavigate}
     />
   );

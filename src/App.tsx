@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { supabase } from './supabaseClient';
 import { Navbar, type AppView } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { LocationModal } from './components/LocationModal';
@@ -12,11 +13,21 @@ import { TechnicianDashboardView } from './views/TechnicianDashboardView';
 import { AdminDashboardView } from './views/AdminDashboardView';
 import type { PublicTechnician } from './types/marketplace';
 
+const PRIVATE_VIEWS: AppView[] = [
+  'customer-dashboard',
+  'technician-dashboard',
+  'admin-dashboard',
+];
+
 const MarketplaceShell: React.FC = () => {
   const { profile, loading } = useAuth();
 
-  const [currentView, setCurrentView] = useState<AppView>('landing');
-  const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup');
+  const [currentView, setCurrentView] = useState<AppView>(() =>
+    window.location.pathname === '/login' ? 'customer-auth' : 'landing'
+  );
+  const [authMode, setAuthMode] = useState<'signup' | 'login'>(() =>
+    window.location.pathname === '/login' ? 'login' : 'signup'
+  );
   const [authRole, setAuthRole] = useState<'customer' | 'technician'>('customer');
   const [roleSelectionIntent, setRoleSelectionIntent] = useState<'signup' | 'login'>(
     'signup'
@@ -29,18 +40,43 @@ const MarketplaceShell: React.FC = () => {
   const [preselectedTechnician, setPreselectedTechnician] =
     useState<PublicTechnician | null>(null);
 
+  // Protect private pages with supabase.auth.getSession() — if no session, redirect to /login
+  useEffect(() => {
+    let cancelled = false;
+    if (!PRIVATE_VIEWS.includes(currentView)) return;
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (cancelled) return;
+      if (!data.session) {
+        window.history.pushState({}, '', '/login');
+        setAuthMode('login');
+        setAuthRole('customer');
+        setCurrentView('customer-auth');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentView]);
+
   const handleNavigate = (view: AppView, sectionOrMode?: string) => {
     if (view === 'customer-auth') {
       if (sectionOrMode === 'technician-login') {
         setAuthMode('login');
         setAuthRole('technician');
+        window.history.pushState({}, '', '/login');
       } else if (sectionOrMode === 'login') {
         setAuthMode('login');
         setAuthRole('customer');
+        window.history.pushState({}, '', '/login');
       } else {
         setAuthMode('signup');
         setAuthRole('customer');
+        window.history.pushState({}, '', '/signup');
       }
+    } else if (view === 'landing' && window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
     }
 
     let scrollTargetId = sectionOrMode;
@@ -85,20 +121,22 @@ const MarketplaceShell: React.FC = () => {
     }
   };
 
-  const handleBookTechnician = (tech: PublicTechnician) => {
+  const handleBookTechnician = async (tech: PublicTechnician) => {
     setPreselectedTechnician(tech);
-    if (!profile) {
-      setAuthMode('signup');
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) {
+      window.history.pushState({}, '', '/login');
+      setAuthMode('login');
       setAuthRole('customer');
       setCurrentView('customer-auth');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (profile.role === 'admin') {
+    if (profile?.role === 'admin') {
       setCurrentView('admin-dashboard');
       return;
     }
-    if (profile.role === 'technician') {
+    if (profile?.role === 'technician') {
       setCurrentView('technician-dashboard');
       return;
     }

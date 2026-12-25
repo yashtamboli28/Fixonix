@@ -4,7 +4,7 @@ import { supabase } from '../supabaseClient';
 import type { AppView } from '../components/Navbar';
 
 interface SignUpViewProps {
-  onSwitchToSignIn: () => void;
+  onSwitchToSignIn: (prefillEmail?: string, fromSignup?: boolean) => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
 }
 
@@ -24,8 +24,9 @@ export const SignUpView: React.FC<SignUpViewProps> = ({
     setSubmitting(true);
 
     try {
-      const { error: signUpError } = await supabase.auth.signUp({
-        email: email.trim(),
+      const normalizedEmail = email.trim();
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email: normalizedEmail,
         password,
       });
 
@@ -34,9 +35,18 @@ export const SignUpView: React.FC<SignUpViewProps> = ({
         return;
       }
 
-      // Redirect to Home page ("/")
-      window.history.pushState({}, '', '/');
-      onNavigate('landing');
+      // Do NOT auto-login: if a session was created, sign out immediately
+      if (data?.session) {
+        await supabase.auth.signOut();
+      }
+
+      // Pass email via query params and redirect user to the Sign In page
+      const params = new URLSearchParams({
+        signup: 'success',
+        email: normalizedEmail,
+      });
+      window.history.pushState({}, '', `/login?${params.toString()}`);
+      onSwitchToSignIn(normalizedEmail, true);
     } catch (err: any) {
       setError(err.message || 'Could not sign up. Please try again.');
     } finally {
@@ -80,7 +90,10 @@ export const SignUpView: React.FC<SignUpViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={onSwitchToSignIn}
+            onClick={() => {
+              window.history.pushState({}, '', '/login');
+              onSwitchToSignIn(email.trim() || undefined, false);
+            }}
             className="py-2 text-xs font-semibold rounded-lg transition-colors text-slate-600 hover:text-slate-900 cursor-pointer"
           >
             Existing Customer Login
