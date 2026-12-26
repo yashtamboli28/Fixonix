@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { adminAuth } from '../lib/firebase-admin.ts';
+import { normalizeIndianPhone } from '../lib/geo.ts';
 
 export interface VerifiedIdentity {
   uid: string;
@@ -13,18 +14,6 @@ export interface VerifiedIdentity {
 export interface AuthRequest extends Request {
   authIdentity?: VerifiedIdentity;
 }
-
-// Supabase project endpoint used to verify access tokens issued by Supabase Email & Twilio SMS OTP Auth
-const SUPABASE_AUTH_URL = (
-  process.env.VITE_SUPABASE_URL ||
-  process.env.SUPABASE_URL ||
-  'https://udymulruitfntqeemszg.supabase.co'
-).replace(/\/rest\/v1\/?$/, '');
-
-const SUPABASE_PUBLIC_KEY =
-  process.env.VITE_SUPABASE_ANON_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  'sb_publishable_FjYqO_lq4kglH07GuqDUTA_YJLJHJQK';
 
 // Ephemeral in-memory secret and OTP store (never persisted to database tables per security rules)
 const SESSION_SECRET = crypto.randomBytes(32).toString('hex');
@@ -115,26 +104,233 @@ function verifyPhoneSessionToken(token: string): { phone: string } | null {
   }
 }
 
-async function verifySupabaseAccessToken(token: string): Promise<VerifiedIdentity | null> {
+// Supabase project endpoint helper (read dynamically so dotenv.config() ordering never affects values)
+function getSupabaseAuthConfig(): { url: string; publicKey: string } {
+  const defaultUrl = 'https://udymulruitfntqeemszg.supabase.co';
+  const rawCandidate = (
+    process.env.VITE_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    defaultUrl
+  ).trim();
+  const isHttpUrl =
+    rawCandidate.startsWith('https://') || rawCandidate.startsWith('http://');
+  const url = (isHttpUrl ? rawCandidate : defaultUrl)
+    .replace(/\/rest\/v1\/?$/, '')
+    .replace(/\/+$/, '');
+  const publicKey = (
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    'sb_publishable_FjYqO_lq4kglH07GuqDUTA_YJLJHJQK'
+  ).trim();
+  return { url, publicKey };
+}
+
+interface JwtHeader {
+  alg?: string;
+  kid?: string;
+  typ?: string;
+}
+
+interface JwtPayload {
+  iss?: string;
+  sub?: string;
+  aud?: string | string[];
+  exp?: number;
+  email?: string;
+  phone?: string;
+  user_metadata?: {
+    full_name?: string;
+    phone?: string;
+    role?: string;
+  };
+}
+
+interface CachedJwks {
+  fetchedAt: number;
+  url: string;
+  keys: Array<Record<string, any>>;
+}
+
+const JWKS_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+let jwksCache: CachedJwks | null = null;
+
+function decodeJwtParts(token: string): {
+  header: JwtHeader;
+  payload: JwtPayload;
+  signingInput: string;
+  signature: Buffer;
+} | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
   try {
-    const resp = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/user`, {
+    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as JwtHeader;
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as JwtPayload;
+    return {
+      header,
+      payload,
+      signingInput: `${parts[0]}.${parts[1]}`,
+      signature: Buffer.from(parts[2], 'base64url'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isSupabaseIssuedToken(header: JwtHeader, payload: JwtPayload, supabaseUrl: string): boolean {
+  if (payload.iss) {
+    const expectedIss = `${supabaseUrl}/auth/v1`;
+    if (payload.iss === expectedIss || payload.iss.includes('.supabase.co/auth/v1')) {
+      return true;
+    }
+  }
+  // Supabase issues ES256 tokens; Firebase Auth ID tokens strictly use RS256
+  if (header.alg === 'ES256') {
+    return true;
+  }
+  return false;
+}
+
+function isTokenExpired(payload: JwtPayload): boolean {
+  return typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now();
+}
+
+async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Promise<Array<Record<string, any>>> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    jwksCache &&
+    jwksCache.url === supabaseUrl &&
+    now - jwksCache.fetchedAt < JWKS_CACHE_TTL_MS
+  ) {
+    return jwksCache.keys;
+  }
+
+  const resp = await fetch(`${supabaseUrl}/auth/v1/.well-known/jwks.json`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!resp.ok) {
+    throw new Error(`JWKS fetch failed with status ${resp.status}`);
+  }
+  const data = (await resp.json()) as { keys?: Array<Record<string, any>> };
+  const keys = Array.isArray(data?.keys) ? data.keys : [];
+  jwksCache = { fetchedAt: now, url: supabaseUrl, keys };
+  return keys;
+}
+
+async function verifySupabaseJwtLocally(
+  token: string,
+  parts: NonNullable<ReturnType<typeof decodeJwtParts>>,
+  supabaseUrl: string
+): Promise<VerifiedIdentity | null> {
+  const { header, payload, signingInput, signature } = parts;
+  if (!header.alg || !payload.sub || typeof payload.exp !== 'number') return null;
+  if (isTokenExpired(payload)) return null;
+
+  const expectedIss = `${supabaseUrl}/auth/v1`;
+  const tokenIss = String(payload.iss || '').replace(/\/+$/, '');
+  if (tokenIss !== expectedIss) {
+    console.warn(`Supabase JWT issuer mismatch: got "${tokenIss}", expected "${expectedIss}"`);
+    return null;
+  }
+
+  const audValid =
+    !payload.aud ||
+    payload.aud === 'authenticated' ||
+    (Array.isArray(payload.aud) && payload.aud.includes('authenticated'));
+  if (!audValid) {
+    console.warn('Supabase JWT audience mismatch:', payload.aud);
+    return null;
+  }
+
+  if (header.alg !== 'ES256' && header.alg !== 'RS256') {
+    console.warn('Supabase JWT unsupported alg:', header.alg);
+    return null;
+  }
+
+  try {
+    let keys = await fetchSupabaseJwks(supabaseUrl, false);
+    let jwk = header.kid
+      ? keys.find((k) => k.kid === header.kid)
+      : keys.find((k) => k.alg === header.alg || (header.alg === 'ES256' && k.kty === 'EC'));
+
+    // Handle key rotation by refreshing JWKS once if kid is missing from cache
+    if (!jwk && header.kid) {
+      keys = await fetchSupabaseJwks(supabaseUrl, true);
+      jwk = keys.find((k) => k.kid === header.kid);
+    }
+    if (!jwk) {
+      console.warn('Supabase JWKS key not found for kid:', header.kid);
+      return null;
+    }
+
+    const publicKey = crypto.createPublicKey({ key: jwk as crypto.JsonWebKey, format: 'jwk' });
+    const verified =
+      header.alg === 'ES256'
+        ? crypto.verify(
+            'sha256',
+            Buffer.from(signingInput, 'utf8'),
+            { key: publicKey, dsaEncoding: 'ieee-p1363' },
+            signature
+          )
+        : crypto.verify(
+            'RSA-SHA256',
+            Buffer.from(signingInput, 'utf8'),
+            publicKey,
+            signature
+          );
+
+    if (!verified) {
+      console.warn('Supabase JWT signature verification returned false for kid:', header.kid);
+      return null;
+    }
+
+    const rawPhone = payload.phone || payload.user_metadata?.phone || '';
+    const normalizedPhone = rawPhone ? normalizeIndianPhone(String(rawPhone)) : '';
+    return {
+      uid: `supabase:${payload.sub}`,
+      email: payload.email || undefined,
+      phone: /^\+91\d{10}$/.test(normalizedPhone) ? normalizedPhone : rawPhone || undefined,
+      name: payload.user_metadata?.full_name || undefined,
+      authMethod: 'supabase',
+    };
+  } catch (err) {
+    console.warn('Supabase JWKS verification failed, falling back to /auth/v1/user:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+async function verifySupabaseViaEndpoint(
+  token: string,
+  supabaseUrl: string,
+  publicKey: string
+): Promise<VerifiedIdentity | null> {
+  try {
+    const resp = await fetch(`${supabaseUrl}/auth/v1/user`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
-        apikey: SUPABASE_PUBLIC_KEY,
+        apikey: publicKey,
       },
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      const body = await resp.text().catch(() => '');
+      console.warn(`Supabase /auth/v1/user rejected token (${resp.status}):`, body.slice(0, 180));
+      return null;
+    }
     const user: any = await resp.json();
     if (!user?.id) return null;
+    const rawPhone = user.phone || user.user_metadata?.phone || '';
+    const normalizedPhone = rawPhone ? normalizeIndianPhone(String(rawPhone)) : '';
     return {
       uid: `supabase:${user.id}`,
       email: user.email || undefined,
-      phone: user.phone || user.user_metadata?.phone || undefined,
+      phone: /^\+91\d{10}$/.test(normalizedPhone) ? normalizedPhone : rawPhone || undefined,
       name: user.user_metadata?.full_name || undefined,
       authMethod: 'supabase',
     };
-  } catch {
+  } catch (err) {
+    console.warn('Supabase /auth/v1/user fetch failed:', err instanceof Error ? err.message : err);
     return null;
   }
 }
@@ -168,15 +364,42 @@ export const requireAuth = async (
     return;
   }
 
-  // 2. Check Supabase Auth JWT (Email confirmation & Twilio SMS OTP)
-  const supabaseIdentity = await verifySupabaseAccessToken(token);
-  if (supabaseIdentity) {
-    req.authIdentity = supabaseIdentity;
-    next();
+  const { url: supabaseUrl, publicKey: supabasePublicKey } = getSupabaseAuthConfig();
+  const jwtParts = decodeJwtParts(token);
+
+  // 2. Check Supabase Auth JWT (Email confirmation & Twilio SMS OTP, including ES256 tokens)
+  if (jwtParts && isSupabaseIssuedToken(jwtParts.header, jwtParts.payload, supabaseUrl)) {
+    if (isTokenExpired(jwtParts.payload)) {
+      res.status(401).json({
+        error: 'Unauthorized: Your session has expired. Please sign in again.',
+        code: 'SUPABASE_TOKEN_EXPIRED',
+      });
+      return;
+    }
+
+    const localIdentity = await verifySupabaseJwtLocally(token, jwtParts, supabaseUrl);
+    if (localIdentity) {
+      req.authIdentity = localIdentity;
+      next();
+      return;
+    }
+
+    const remoteIdentity = await verifySupabaseViaEndpoint(token, supabaseUrl, supabasePublicKey);
+    if (remoteIdentity) {
+      req.authIdentity = remoteIdentity;
+      next();
+      return;
+    }
+
+    // Never pass a Supabase / ES256 token to Firebase Admin verifyIdToken()
+    res.status(401).json({
+      error: 'Unauthorized: Invalid or expired Supabase session. Please sign in again.',
+      code: 'SUPABASE_TOKEN_INVALID',
+    });
     return;
   }
 
-  // 3. Fallback to Firebase ID token verification via firebase-admin
+  // 3. Fallback to Firebase ID token verification (RS256) via firebase-admin
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     req.authIdentity = {

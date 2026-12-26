@@ -1,6 +1,7 @@
 -- =============================================================================
--- CircuitSetu: Local Electronics Repair Technician Marketplace
--- Complete PostgreSQL / Supabase Database Schema, Haversine Function & RLS
+-- FIXONIX: Local Electronics Repair Technician Marketplace
+-- Complete Idempotent PostgreSQL / Supabase Schema, Trigger, View & RLS Policies
+-- Paste and run this entire script once in Supabase Dashboard -> SQL Editor.
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -21,11 +22,13 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
 CREATE INDEX IF NOT EXISTS idx_profiles_phone ON public.profiles(phone);
+CREATE INDEX IF NOT EXISTS idx_profiles_email ON public.profiles(email);
 
 -- 2. CUSTOMER ADDRESSES TABLE
 CREATE TABLE IF NOT EXISTS public.customer_addresses (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   customer_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  house_no TEXT DEFAULT '',
   full_address TEXT,
   locality TEXT NOT NULL,
   city TEXT NOT NULL,
@@ -36,6 +39,10 @@ CREATE TABLE IF NOT EXISTS public.customer_addresses (
   is_default BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Upgrade existing installations safely
+ALTER TABLE public.customer_addresses
+  ADD COLUMN IF NOT EXISTS house_no TEXT DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS idx_customer_addresses_customer ON public.customer_addresses(customer_id);
 
@@ -107,6 +114,9 @@ CREATE TABLE IF NOT EXISTS public.service_categories (
   is_active BOOLEAN NOT NULL DEFAULT true
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_service_categories_device_name
+  ON public.service_categories(device_type, category_name);
+
 -- 7. BOOKINGS TABLE
 CREATE TABLE IF NOT EXISTS public.bookings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -170,7 +180,92 @@ AS $$
 $$;
 
 -- =============================================================================
--- ROW LEVEL SECURITY (RLS) POLICIES FOR SUPABASE DEPLOYMENTS
+-- AUTO-CREATE PROFILE ON SUPABASE AUTH SIGNUP (EMAIL OR PHONE)
+-- =============================================================================
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  resolved_role TEXT;
+  resolved_name TEXT;
+  resolved_phone TEXT;
+BEGIN
+  IF lower(COALESCE(NEW.email, '')) = 'ytamboli943@gmail.com' THEN
+    resolved_role := 'admin';
+  ELSIF COALESCE(NEW.raw_user_meta_data->>'role', '') = 'technician' THEN
+    resolved_role := 'technician';
+  ELSE
+    resolved_role := 'customer';
+  END IF;
+
+  resolved_name := COALESCE(
+    NULLIF(trim(NEW.raw_user_meta_data->>'full_name'), ''),
+    NULLIF(split_part(COALESCE(NEW.email, ''), '@', 1), ''),
+    'FIXONIX User'
+  );
+
+  resolved_phone := NULLIF(
+    trim(COALESCE(NEW.phone, NEW.raw_user_meta_data->>'phone', '')),
+    ''
+  );
+
+  INSERT INTO public.profiles (id, full_name, phone, email, role)
+  VALUES (
+    NEW.id,
+    resolved_name,
+    resolved_phone,
+    NULLIF(trim(COALESCE(NEW.email, '')), ''),
+    resolved_role
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    email = COALESCE(EXCLUDED.email, public.profiles.email),
+    phone = COALESCE(EXCLUDED.phone, public.profiles.phone),
+    updated_at = now();
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_new_user();
+
+-- =============================================================================
+-- ADMIN VIEW: PENDING TECHNICIAN REQUESTS (Visible in Supabase Table Editor)
+-- =============================================================================
+CREATE OR REPLACE VIEW public.pending_technician_requests AS
+SELECT
+  tp.id AS technician_profile_id,
+  tp.user_id,
+  p.full_name,
+  p.phone,
+  p.email,
+  tp.city,
+  tp.state,
+  tp.pincode,
+  tp.service_area,
+  tp.experience_years,
+  tp.device_specialization,
+  tp.has_shop,
+  tp.shop_name,
+  tp.shop_address,
+  tp.skills,
+  tp.service_radius_km,
+  tp.verification_status,
+  tp.is_available,
+  tp.created_at
+FROM public.technician_profiles tp
+JOIN public.profiles p ON p.id = tp.user_id
+WHERE tp.verification_status = 'pending'
+ORDER BY tp.created_at DESC;
+
+-- =============================================================================
+-- ROW LEVEL SECURITY (RLS) POLICIES (Idempotent)
 -- =============================================================================
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.customer_addresses ENABLE ROW LEVEL SECURITY;
@@ -191,23 +286,32 @@ AS $$
   );
 $$;
 
--- Profiles: users read/update only their own record; cannot escalate role to 'admin'
+-- Profiles
+DROP POLICY IF EXISTS "Users view own profile or admin views all" ON public.profiles;
 CREATE POLICY "Users view own profile or admin views all"
   ON public.profiles FOR SELECT
   USING (id = auth.uid() OR public.is_admin());
 
+DROP POLICY IF EXISTS "Users insert own non-admin profile" ON public.profiles;
+CREATE POLICY "Users insert own non-admin profile"
+  ON public.profiles FOR INSERT
+  WITH CHECK (id = auth.uid() AND role IN ('customer', 'technician'));
+
+DROP POLICY IF EXISTS "Users update own non-role fields" ON public.profiles;
 CREATE POLICY "Users update own non-role fields"
   ON public.profiles FOR UPDATE
   USING (id = auth.uid())
   WITH CHECK (id = auth.uid() AND role IN ('customer', 'technician'));
 
--- Customer Addresses: private to owning customer and admins
+-- Customer Addresses
+DROP POLICY IF EXISTS "Customers manage own addresses" ON public.customer_addresses;
 CREATE POLICY "Customers manage own addresses"
   ON public.customer_addresses FOR ALL
   USING (customer_id = auth.uid() OR public.is_admin())
   WITH CHECK (customer_id = auth.uid() OR public.is_admin());
 
--- Technician Profiles: public can view ONLY approved & active profiles; technicians manage own without self-approval
+-- Technician Profiles
+DROP POLICY IF EXISTS "Public discovery of approved technicians" ON public.technician_profiles;
 CREATE POLICY "Public discovery of approved technicians"
   ON public.technician_profiles FOR SELECT
   USING (
@@ -216,10 +320,12 @@ CREATE POLICY "Public discovery of approved technicians"
     OR public.is_admin()
   );
 
+DROP POLICY IF EXISTS "Technicians insert own pending profile" ON public.technician_profiles;
 CREATE POLICY "Technicians insert own pending profile"
   ON public.technician_profiles FOR INSERT
   WITH CHECK (user_id = auth.uid() AND verification_status = 'pending');
 
+DROP POLICY IF EXISTS "Technicians update own profile without self-approval" ON public.technician_profiles;
 CREATE POLICY "Technicians update own profile without self-approval"
   ON public.technician_profiles FOR UPDATE
   USING (user_id = auth.uid() OR public.is_admin())
@@ -231,21 +337,50 @@ CREATE POLICY "Technicians update own profile without self-approval"
     )
   );
 
--- Service Categories: publicly readable; admin managed
+-- Service Categories
+DROP POLICY IF EXISTS "Public read service categories" ON public.service_categories;
 CREATE POLICY "Public read service categories"
   ON public.service_categories FOR SELECT
   USING (is_active = true OR public.is_admin());
 
--- Technician Services & Availability: publicly readable for approved technicians; editable by owner
+-- Technician Services
+DROP POLICY IF EXISTS "Public read technician services" ON public.technician_services;
 CREATE POLICY "Public read technician services"
   ON public.technician_services FOR SELECT
   USING (true);
 
+DROP POLICY IF EXISTS "Technicians manage own services" ON public.technician_services;
+CREATE POLICY "Technicians manage own services"
+  ON public.technician_services FOR ALL
+  USING (
+    technician_id IN (SELECT id FROM public.technician_profiles WHERE user_id = auth.uid())
+    OR public.is_admin()
+  )
+  WITH CHECK (
+    technician_id IN (SELECT id FROM public.technician_profiles WHERE user_id = auth.uid())
+    OR public.is_admin()
+  );
+
+-- Technician Availability
+DROP POLICY IF EXISTS "Public read technician availability" ON public.technician_availability;
 CREATE POLICY "Public read technician availability"
   ON public.technician_availability FOR SELECT
   USING (true);
 
--- Bookings: customers see/create own; technicians see/update assigned; admins see all
+DROP POLICY IF EXISTS "Technicians manage own availability" ON public.technician_availability;
+CREATE POLICY "Technicians manage own availability"
+  ON public.technician_availability FOR ALL
+  USING (
+    technician_id IN (SELECT id FROM public.technician_profiles WHERE user_id = auth.uid())
+    OR public.is_admin()
+  )
+  WITH CHECK (
+    technician_id IN (SELECT id FROM public.technician_profiles WHERE user_id = auth.uid())
+    OR public.is_admin()
+  );
+
+-- Bookings
+DROP POLICY IF EXISTS "Customers and assigned technicians read bookings" ON public.bookings;
 CREATE POLICY "Customers and assigned technicians read bookings"
   ON public.bookings FOR SELECT
   USING (
@@ -254,10 +389,12 @@ CREATE POLICY "Customers and assigned technicians read bookings"
     OR public.is_admin()
   );
 
+DROP POLICY IF EXISTS "Customers create own bookings" ON public.bookings;
 CREATE POLICY "Customers create own bookings"
   ON public.bookings FOR INSERT
   WITH CHECK (customer_id = auth.uid());
 
+DROP POLICY IF EXISTS "Customers or assigned technicians update bookings" ON public.bookings;
 CREATE POLICY "Customers or assigned technicians update bookings"
   ON public.bookings FOR UPDATE
   USING (
@@ -266,8 +403,50 @@ CREATE POLICY "Customers or assigned technicians update bookings"
     OR public.is_admin()
   );
 
--- Saved Technicians: private to customer
+-- Saved Technicians
+DROP POLICY IF EXISTS "Customers manage saved technicians" ON public.saved_technicians;
 CREATE POLICY "Customers manage saved technicians"
   ON public.saved_technicians FOR ALL
   USING (customer_id = auth.uid())
   WITH CHECK (customer_id = auth.uid());
+
+-- =============================================================================
+-- SEED SERVICE CATEGORIES (Mobile & Laptop)
+-- =============================================================================
+INSERT INTO public.service_categories (device_type, category_name, description, is_active) VALUES
+  ('Mobile Phone', 'Screen damage', 'Cracked glass, dead touch, OLED or LCD display replacement.', true),
+  ('Mobile Phone', 'Battery replacement', 'Fast drain, swelling, or charging cycle degradation replacement.', true),
+  ('Mobile Phone', 'Charging port issue', 'Loose USB-C/Lightning port, slow charging, or IC repair.', true),
+  ('Mobile Phone', 'Speaker or microphone issue', 'Distorted sound, low earpiece volume, or mic failure.', true),
+  ('Mobile Phone', 'Software problem', 'Bootloop, OS update failure, flashing, or virus removal.', true),
+  ('Mobile Phone', 'Phone not turning on', 'Motherboard power diagnostics and dead-device recovery.', true),
+  ('Mobile Phone', 'Camera issue', 'Blurry focus, cracked lens, or front/rear sensor replacement.', true),
+  ('Mobile Phone', 'Other', 'Custom mobile hardware or diagnostic request.', true),
+  ('Laptop', 'Display problem', 'Flickering LCD, dead pixels, broken hinge, or backlight repair.', true),
+  ('Laptop', 'Battery problem', 'Swollen battery, poor backup, or power adapter detection fault.', true),
+  ('Laptop', 'Keyboard problem', 'Unresponsive keys, liquid spill keyboard swap, or trackpad repair.', true),
+  ('Laptop', 'Charging issue', 'DC jack repair, USB-C PD charging fault, or motherboard rail fix.', true),
+  ('Laptop', 'Hardware damage', 'Body shell, hinge, cooling fan, RAM, or SSD upgrade/replacement.', true),
+  ('Laptop', 'Software or operating system problem', 'Windows/macOS/Linux reinstall, driver errors, or malware cleanup.', true),
+  ('Laptop', 'Performance issue', 'Overheating thermal repasting, SSD migration, or slow boot tune-up.', true),
+  ('Laptop', 'Other', 'Custom laptop or desktop hardware/diagnostic request.', true)
+ON CONFLICT (device_type, category_name) DO NOTHING;
+
+-- =============================================================================
+-- MANUAL ADMIN COMMANDS (Run individually when needed in SQL Editor)
+-- =============================================================================
+-- 1) View all pending technician applications:
+--    SELECT * FROM public.pending_technician_requests;
+--
+-- 2) Approve a technician request manually:
+--    UPDATE public.technician_profiles
+--    SET verification_status = 'approved', is_active = true, updated_at = now()
+--    WHERE id = '<technician_profile_id>';
+--
+-- 3) Reject a technician request manually:
+--    UPDATE public.technician_profiles
+--    SET verification_status = 'rejected', updated_at = now()
+--    WHERE id = '<technician_profile_id>';
+--
+-- 4) Promote an existing user to admin (auto-done for ytamboli943@gmail.com):
+--    UPDATE public.profiles SET role = 'admin' WHERE lower(email) = 'ytamboli943@gmail.com';

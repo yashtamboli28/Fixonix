@@ -11,12 +11,19 @@ import {
 } from './src/middleware/auth.ts';
 import { normalizeIndianPhone } from './src/lib/geo.ts';
 import {
+  syncApprovedTechniciansFromSupabase,
+  syncTechnicianStatusFromSupabaseToken,
+} from './src/lib/supabase-sync.ts';
+import {
   addCustomerBookingReview,
   adminToggleTechnicianActive,
   adminUpdateTechnicianVerification,
   cancelCustomerBooking,
   createRepairBooking,
+  deleteUserAccount,
+  DEMO_TECHNICIAN_PHONE,
   discoverApprovedTechnicians,
+  ensureDemoTechnicianAccount,
   findProfileByIdentity,
   getActiveServiceCategories,
   getAdminDashboardData,
@@ -29,6 +36,7 @@ import {
   submitTechnicianOnboarding,
   toggleSavedTechnician,
   updateBookingStatusByTechnician,
+  updateCustomerVerifiedPhone,
   updateTechnicianDashboardSettings,
   upsertUserProfile,
 } from './src/db/repository.ts';
@@ -45,6 +53,245 @@ async function startServer() {
   app.use(express.json({ limit: '5mb' }));
 
   // --- Public Marketplace Routes ---
+  app.get('/api/location/approx', async (req, res) => {
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const isPrivateIp =
+      !forwarded ||
+      forwarded === '::1' ||
+      forwarded.startsWith('127.') ||
+      forwarded.startsWith('10.') ||
+      forwarded.startsWith('192.168.') ||
+      forwarded.startsWith('172.16.');
+
+    const fetchWithTimeout = async (url: string, ms = 4000) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), ms);
+      try {
+        return await fetch(url, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      const targetUrl = isPrivateIp
+        ? 'https://ipwho.is/'
+        : `https://ipwho.is/${encodeURIComponent(forwarded)}`;
+      const r = await fetchWithTimeout(targetUrl);
+      if (r.ok) {
+        const d: any = await r.json();
+        if (d?.success && d.latitude && d.longitude) {
+          res.json({
+            source: 'network',
+            latitude: Number(Number(d.latitude).toFixed(6)),
+            longitude: Number(Number(d.longitude).toFixed(6)),
+            city: String(d.city || ''),
+            state: String(d.region || ''),
+            locality: String(d.city || ''),
+            pincode: /^\d{6}$/.test(String(d.postal || '')) ? String(d.postal) : '',
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fallback to ipapi.co below
+    }
+
+    try {
+      const targetUrl = isPrivateIp
+        ? 'https://ipapi.co/json/'
+        : `https://ipapi.co/${encodeURIComponent(forwarded)}/json/`;
+      const r = await fetchWithTimeout(targetUrl);
+      if (r.ok) {
+        const d: any = await r.json();
+        if (d?.latitude && d?.longitude) {
+          res.json({
+            source: 'network',
+            latitude: Number(Number(d.latitude).toFixed(6)),
+            longitude: Number(Number(d.longitude).toFixed(6)),
+            city: String(d.city || ''),
+            state: String(d.region || ''),
+            locality: String(d.city || ''),
+            pincode: /^\d{6}$/.test(String(d.postal || '')) ? String(d.postal) : '',
+          });
+          return;
+        }
+      }
+    } catch {
+      // Return unavailable cleanly
+    }
+
+    res.status(503).json({
+      error: 'Could not detect location automatically. Please allow browser location access or enter your address manually.',
+    });
+  });
+
+  app.get('/api/location/reverse', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      res.status(400).json({ error: 'Invalid latitude or longitude coordinates.' });
+      return;
+    }
+
+    const fetchWithTimeout = async (url: string, headers: Record<string, string>, ms = 6000) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), ms);
+      try {
+        return await fetch(url, { signal: controller.signal, headers });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        lat
+      )}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1&accept-language=en`;
+      const resp = await fetchWithTimeout(nominatimUrl, {
+        Accept: 'application/json',
+        'User-Agent': 'FIXONIX-Repair-Marketplace/1.0 (ytamboli943@gmail.com)',
+      });
+      if (resp.ok) {
+        const data: any = await resp.json();
+        const addr = data?.address || {};
+        const houseNumber = String(addr.house_number || addr.house_name || '').trim();
+        const street = String(
+          addr.road || addr.pedestrian || addr.residential || addr.footway || ''
+        ).trim();
+        const locality = String(
+          addr.suburb ||
+            addr.neighbourhood ||
+            addr.quarter ||
+            addr.city_district ||
+            addr.village ||
+            addr.town ||
+            ''
+        ).trim();
+        const city = String(
+          addr.city ||
+            addr.town ||
+            addr.municipality ||
+            addr.village ||
+            addr.state_district ||
+            addr.county ||
+            ''
+        ).trim();
+        const district = String(
+          addr.state_district || addr.county || addr.district || addr.city_district || ''
+        ).trim();
+        const state = String(addr.state || '').trim();
+        const rawPostcode = String(addr.postcode || '').replace(/\s+/g, '');
+        const pincode = /^\d{6}$/.test(rawPostcode) ? rawPostcode : '';
+        const country = String(addr.country || 'India').trim();
+        const landmark = String(
+          addr.amenity || addr.shop || addr.building || addr.public_building || ''
+        ).trim();
+
+        const formattedParts = [
+          houseNumber,
+          street,
+          locality,
+          city && district && city.toLowerCase() !== district.toLowerCase()
+            ? `${city}, ${district}`
+            : city || district,
+          state && pincode ? `${state} - ${pincode}` : state || pincode,
+          country,
+        ].filter(Boolean);
+
+        const formattedAddress =
+          formattedParts.length > 0
+            ? formattedParts.join(', ')
+            : String(data?.display_name || '').trim();
+
+        res.json({
+          provider: 'nominatim',
+          latitude: lat,
+          longitude: lng,
+          houseNumber,
+          street,
+          locality,
+          city,
+          district,
+          state,
+          pincode,
+          country,
+          landmark,
+          formattedAddress,
+        });
+        return;
+      }
+    } catch {
+      // Fallback to BigDataCloud reverse geocode below
+    }
+
+    try {
+      const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+        lat
+      )}&longitude=${encodeURIComponent(lng)}&localityLanguage=en`;
+      const resp = await fetchWithTimeout(bdcUrl, { Accept: 'application/json' });
+      if (resp.ok) {
+        const d: any = await resp.json();
+        const locality = String(d?.locality || d?.city || '').trim();
+        const city = String(d?.city || d?.locality || '').trim();
+        const state = String(d?.principalSubdivision || '').trim();
+        const country = String(d?.countryName || 'India').trim();
+        const pincode = /^\d{6}$/.test(String(d?.postcode || '').trim())
+          ? String(d.postcode).trim()
+          : '';
+        const district = Array.isArray(d?.localityInfo?.administrative)
+          ? String(
+              d.localityInfo.administrative.find((item: any) => item?.adminLevel === 5)?.name || ''
+            ).trim()
+          : '';
+
+        const formattedAddress = [
+          locality,
+          city && city !== locality ? city : '',
+          district && district !== city ? district : '',
+          state && pincode ? `${state} - ${pincode}` : state || pincode,
+          country,
+        ]
+          .filter(Boolean)
+          .join(', ');
+
+        res.json({
+          provider: 'bigdatacloud',
+          latitude: lat,
+          longitude: lng,
+          houseNumber: '',
+          street: '',
+          locality,
+          city,
+          district,
+          state,
+          pincode,
+          country,
+          landmark: '',
+          formattedAddress,
+        });
+        return;
+      }
+    } catch {
+      // Return reverse geocoding error cleanly
+    }
+
+    res.status(503).json({
+      error:
+        'GPS coordinates captured, but reverse geocoding failed. Please fill in your street and city manually below.',
+    });
+  });
+
   app.get('/api/service-categories', async (_req, res) => {
     try {
       const categories = await getActiveServiceCategories();
@@ -65,6 +312,7 @@ async function startServer() {
 
   app.get('/api/technicians', async (req, res) => {
     try {
+      await syncApprovedTechniciansFromSupabase();
       const lat = req.query.lat ? Number(req.query.lat) : undefined;
       const lng = req.query.lng ? Number(req.query.lng) : undefined;
       const technicians = await discoverApprovedTechnicians({
@@ -85,6 +333,7 @@ async function startServer() {
 
   app.get('/api/technicians/:id', async (req, res) => {
     try {
+      await syncApprovedTechniciansFromSupabase();
       const lat = req.query.lat ? Number(req.query.lat) : undefined;
       const lng = req.query.lng ? Number(req.query.lng) : undefined;
       const technician = await getPublicTechnicianById(req.params.id, lat, lng);
@@ -184,6 +433,22 @@ async function startServer() {
     }
   });
 
+  app.post('/api/auth/demo-technician', async (_req, res) => {
+    try {
+      const bundle = await ensureDemoTechnicianAccount();
+      const sessionToken = signPhoneSessionToken(DEMO_TECHNICIAN_PHONE);
+      res.json({
+        sessionToken,
+        demoPhone: DEMO_TECHNICIAN_PHONE,
+        ...bundle,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        error: error.message || 'Failed to launch demo technician account.',
+      });
+    }
+  });
+
   // --- Authenticated Account & Sync Routes ---
   app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -191,6 +456,20 @@ async function startServer() {
       if (!profile) {
         res.json({ profile: null, addresses: [], technicianProfile: null, savedTechnicianIds: [] });
         return;
+      }
+      if (profile.role === 'technician') {
+        const authHeader = req.headers.authorization || '';
+        const bearerToken = authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : '';
+        if (req.authIdentity?.authMethod === 'supabase' && bearerToken) {
+          await syncTechnicianStatusFromSupabaseToken(
+            profile.id,
+            req.authIdentity.uid,
+            bearerToken
+          );
+        }
+        await syncApprovedTechniciansFromSupabase({ force: true });
       }
       const bundle = await getFullAccountBundle(profile.id);
       res.json(bundle);
@@ -229,8 +508,22 @@ async function startServer() {
     }
   });
 
+  app.delete('/api/me', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const profile = await findProfileByIdentity(req.authIdentity!);
+      if (!profile) {
+        res.json({ deleted: true });
+        return;
+      }
+      await deleteUserAccount(profile.id);
+      res.json({ deleted: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to delete account' });
+    }
+  });
+
   // --- Customer Routes ---
-  app.post('/api/customer/addresses', requireAuth, async (req: AuthRequest, res) => {
+  const handleSaveCustomerLocation = async (req: AuthRequest, res: express.Response) => {
     try {
       const profile = await findProfileByIdentity(req.authIdentity!);
       if (!profile) {
@@ -249,21 +542,30 @@ async function startServer() {
       }
 
       const address = await saveCustomerLocation(profile.id, {
+        houseNo: req.body?.houseNumber ? String(req.body.houseNumber) : req.body?.houseNo ? String(req.body.houseNo) : undefined,
+        street: req.body?.street ? String(req.body.street) : undefined,
         fullAddress: req.body?.fullAddress ? String(req.body.fullAddress) : undefined,
+        formattedAddress: req.body?.formattedAddress ? String(req.body.formattedAddress) : undefined,
         locality,
+        district: req.body?.district ? String(req.body.district) : undefined,
         city,
         state: req.body?.state ? String(req.body.state) : '',
         pincode,
-        latitude: req.body?.latitude !== undefined ? Number(req.body.latitude) : null,
-        longitude: req.body?.longitude !== undefined ? Number(req.body.longitude) : null,
+        country: req.body?.country ? String(req.body.country) : 'India',
+        landmark: req.body?.landmark ? String(req.body.landmark) : undefined,
+        latitude: req.body?.latitude !== undefined && req.body?.latitude !== null ? Number(req.body.latitude) : null,
+        longitude: req.body?.longitude !== undefined && req.body?.longitude !== null ? Number(req.body.longitude) : null,
       });
 
       const bundle = await getFullAccountBundle(profile.id);
-      res.json({ address, addresses: bundle.addresses });
+      res.json({ address, profile: bundle.profile, addresses: bundle.addresses });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Failed to save location' });
     }
-  });
+  };
+
+  app.post('/api/customer/addresses', requireAuth, handleSaveCustomerLocation);
+  app.put('/api/customer/location', requireAuth, handleSaveCustomerLocation);
 
   app.post('/api/customer/saved-technicians/:techId', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -284,7 +586,7 @@ async function startServer() {
     try {
       const profile = await findProfileByIdentity(req.authIdentity!);
       if (!profile) {
-        res.status(404).json({ error: 'Account profile not found.' });
+        res.json({ bookings: [] });
         return;
       }
       const list = await getCustomerBookingsList(profile.id);
@@ -294,11 +596,79 @@ async function startServer() {
     }
   });
 
+  app.post('/api/customer/phone/send-demo-otp', requireAuth, (req: AuthRequest, res) => {
+    try {
+      const rawPhone = String(req.body?.phone || '').trim();
+      const phone = normalizeIndianPhone(rawPhone);
+      if (!/^\+91\d{10}$/.test(phone)) {
+        res.status(400).json({
+          error: 'Please enter a valid 10-digit Indian mobile number.',
+        });
+        return;
+      }
+      const challenge = createPhoneOtpChallenge(phone);
+      res.json({
+        phone,
+        expiresInSeconds: challenge.expiresInSeconds,
+        demoOtp: '123456',
+        message: 'Testing Demo OTP generated. Enter 123456 to verify your mobile number.',
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to generate Demo OTP.' });
+    }
+  });
+
+  app.post('/api/customer/phone/verify-demo-otp', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const profile = await findProfileByIdentity(req.authIdentity!);
+      if (!profile) {
+        res.status(404).json({ error: 'Account profile not found.' });
+        return;
+      }
+      const rawPhone = String(req.body?.phone || '').trim();
+      const otp = String(req.body?.otp || '').trim();
+      const phone = normalizeIndianPhone(rawPhone);
+      if (!/^\+91\d{10}$/.test(phone)) {
+        res.status(400).json({ error: 'Invalid mobile number format.' });
+        return;
+      }
+      if (!/^\d{6}$/.test(otp)) {
+        res.status(400).json({ error: 'Please enter a valid 6-digit OTP code.' });
+        return;
+      }
+      const isValid = verifyPhoneOtpChallenge(phone, otp);
+      if (!isValid) {
+        res.status(401).json({
+          error: 'Invalid or expired OTP code. Please use testing Demo OTP 123456.',
+        });
+        return;
+      }
+      await updateCustomerVerifiedPhone(profile.id, phone);
+      const bundle = await getFullAccountBundle(profile.id);
+      res.json({
+        verified: true,
+        phone,
+        message: 'Mobile number verified and saved to your account.',
+        ...bundle,
+      });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Could not verify mobile number.' });
+    }
+  });
+
   app.post('/api/customer/bookings', requireAuth, async (req: AuthRequest, res) => {
     try {
       const profile = await findProfileByIdentity(req.authIdentity!);
       if (!profile) {
         res.status(404).json({ error: 'Please complete registration before booking.' });
+        return;
+      }
+
+      if (!profile.phone || !/^\+91\d{10}$/.test(normalizeIndianPhone(profile.phone))) {
+        res.status(400).json({
+          code: 'PHONE_REQUIRED',
+          error: 'Please add and verify your mobile number before confirming your booking.',
+        });
         return;
       }
 
@@ -313,21 +683,27 @@ async function startServer() {
         customerAddress,
         customerLatitude,
         customerLongitude,
+        bookingAddress,
+        bookingLatitude,
+        bookingLongitude,
         preferredDate,
         preferredTime,
       } = req.body || {};
+
+      const resolvedAddr = String(bookingAddress || customerAddress || '').trim();
 
       if (
         !technicianId ||
         !deviceType ||
         !deviceBrand ||
+        !deviceModel ||
         !repairProblem ||
         !problemDescription ||
-        !customerAddress ||
+        !resolvedAddr ||
         !preferredDate ||
         !preferredTime
       ) {
-        res.status(400).json({ error: 'Please fill in all required booking fields.' });
+        res.status(400).json({ error: 'Please fill in all required booking fields (photo is optional).' });
         return;
       }
 
@@ -339,9 +715,28 @@ async function startServer() {
         repairProblem: String(repairProblem),
         problemDescription: String(problemDescription),
         problemPhoto: problemPhoto ? String(problemPhoto) : undefined,
-        customerAddress: String(customerAddress),
-        customerLatitude: customerLatitude !== undefined ? Number(customerLatitude) : null,
-        customerLongitude: customerLongitude !== undefined ? Number(customerLongitude) : null,
+        customerAddress: resolvedAddr,
+        customerLatitude:
+          customerLatitude !== undefined && customerLatitude !== null
+            ? Number(customerLatitude)
+            : null,
+        customerLongitude:
+          customerLongitude !== undefined && customerLongitude !== null
+            ? Number(customerLongitude)
+            : null,
+        bookingAddress: resolvedAddr,
+        bookingLatitude:
+          bookingLatitude !== undefined && bookingLatitude !== null
+            ? Number(bookingLatitude)
+            : customerLatitude !== undefined && customerLatitude !== null
+            ? Number(customerLatitude)
+            : null,
+        bookingLongitude:
+          bookingLongitude !== undefined && bookingLongitude !== null
+            ? Number(bookingLongitude)
+            : customerLongitude !== undefined && customerLongitude !== null
+            ? Number(customerLongitude)
+            : null,
         preferredDate: String(preferredDate),
         preferredTime: String(preferredTime),
       });
@@ -419,10 +814,14 @@ async function startServer() {
         gender: body.gender,
         profileImage: body.profileImage,
         fullAddress: String(body.fullAddress || `${body.serviceArea}, ${body.city}`),
+        formattedAddress: body.formattedAddress ? String(body.formattedAddress) : undefined,
         serviceArea: String(body.serviceArea),
+        district: body.district ? String(body.district) : undefined,
         city: String(body.city),
         state: String(body.state),
         pincode: String(body.pincode),
+        country: body.country ? String(body.country) : 'India',
+        landmark: body.landmark ? String(body.landmark) : undefined,
         latitude: body.latitude !== undefined && body.latitude !== null ? Number(body.latitude) : null,
         longitude: body.longitude !== undefined && body.longitude !== null ? Number(body.longitude) : null,
         serviceRadiusKm: Number(body.serviceRadiusKm) || 10,
@@ -431,6 +830,8 @@ async function startServer() {
         shopAddress: body.shopAddress,
         shopLocation: body.shopLocation,
         shopContact: body.shopContact,
+        shopLatitude: body.shopLatitude !== undefined && body.shopLatitude !== null ? Number(body.shopLatitude) : null,
+        shopLongitude: body.shopLongitude !== undefined && body.shopLongitude !== null ? Number(body.shopLongitude) : null,
         serviceMode: String(body.serviceMode || (body.hasShop ? 'both' : 'home_service')),
         experienceYears: Number(body.experienceYears) || 1,
         professionalDescription: String(body.professionalDescription || ''),
@@ -481,7 +882,7 @@ async function startServer() {
     try {
       const profile = await findProfileByIdentity(req.authIdentity!);
       if (!profile) {
-        res.status(404).json({ error: 'Profile not found.' });
+        res.json({ bookings: [] });
         return;
       }
       const list = await getTechnicianAssignedBookings(profile.id);
@@ -518,6 +919,7 @@ async function startServer() {
         res.status(403).json({ error: 'Forbidden: Administrator access required.' });
         return;
       }
+      await syncApprovedTechniciansFromSupabase({ force: true });
       const data = await getAdminDashboardData();
       res.json(data);
     } catch (error: any) {

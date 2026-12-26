@@ -1,4 +1,5 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabase as sharedSupabase } from '../supabaseClient';
 import { calculateHaversineKm } from './geo';
 import type { PublicTechnician, ServiceCategory } from '../types/marketplace';
 
@@ -10,14 +11,8 @@ export const isSupabaseClientConfigured =
   Boolean(supabaseAnonKey) &&
   supabaseUrl.startsWith('http');
 
-export const supabase: SupabaseClient | null = isSupabaseClientConfigured
-  ? createClient(supabaseUrl, supabaseAnonKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-      },
-    })
-  : null;
+// Reuse the single shared Supabase client to avoid Web Locks contention between duplicate instances
+export const supabase: SupabaseClient | null = sharedSupabase;
 
 /**
  * Uploads an image file to Supabase Storage bucket `repair-media` when Supabase is configured,
@@ -41,6 +36,331 @@ export async function uploadImageToSupabaseStorage(
     return data.publicUrl || null;
   } catch {
     return null;
+  }
+}
+
+function isMissingTableOrColumnError(error: any): boolean {
+  const msg = String(error?.message || '');
+  return (
+    error?.code === 'PGRST205' ||
+    error?.code === 'PGRST204' ||
+    error?.code === '42P01' ||
+    error?.code === '42703' ||
+    msg.includes('Could not find the table') ||
+    msg.includes('Could not find the')
+  );
+}
+
+/**
+ * Best-effort sync of a signed-in user's profile row to Supabase (`public.profiles`).
+ * Silently skips when the Supabase tables have not been created yet.
+ */
+export async function mirrorProfileToSupabase(input: {
+  fullName: string;
+  phone?: string | null;
+  email?: string | null;
+  gender?: string | null;
+  role?: 'customer' | 'technician';
+}): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const user = sessionData?.session?.user;
+    if (!user) return false;
+
+    const { error } = await supabase.from('profiles').upsert(
+      {
+        id: user.id,
+        full_name: input.fullName,
+        phone: input.phone || null,
+        email: input.email || user.email || null,
+        gender: input.gender || null,
+        role: input.role || 'customer',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      if (!isMissingTableOrColumnError(error)) {
+        console.warn('Supabase profile mirror skipped:', error.message);
+      }
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Best-effort sync of a customer address & profile location to Supabase.
+ * Falls back to core columns if migration 002 has not been run yet.
+ */
+export async function mirrorAddressToSupabase(input: {
+  houseNo?: string;
+  street?: string;
+  fullAddress: string;
+  formattedAddress?: string;
+  locality: string;
+  district?: string;
+  city: string;
+  state: string;
+  pincode: string;
+  country?: string;
+  landmark?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+}): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const user = sessionData?.session?.user;
+    if (!user) return false;
+
+    await mirrorProfileToSupabase({
+      fullName:
+        (user.user_metadata?.full_name as string) ||
+        user.email?.split('@')[0] ||
+        'FIXONIX Customer',
+      email: user.email || null,
+      phone: user.phone || (user.user_metadata?.phone as string) || null,
+      role: 'customer',
+    });
+
+    const nowIso = new Date().toISOString();
+    const resolvedFormatted = input.formattedAddress || input.fullAddress;
+
+    await supabase
+      .from('customer_addresses')
+      .update({ is_default: false })
+      .eq('customer_id', user.id);
+
+    const { error } = await supabase.from('customer_addresses').insert({
+      customer_id: user.id,
+      house_no: input.houseNo || '',
+      street: input.street || null,
+      full_address: input.fullAddress,
+      formatted_address: resolvedFormatted,
+      locality: input.locality,
+      district: input.district || null,
+      city: input.city,
+      state: input.state,
+      pincode: input.pincode,
+      country: input.country || 'India',
+      landmark: input.landmark || null,
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
+      location_updated_at: nowIso,
+      is_default: true,
+    });
+
+    if (error && isMissingTableOrColumnError(error)) {
+      await supabase.from('customer_addresses').insert({
+        customer_id: user.id,
+        house_no: input.houseNo || '',
+        full_address: input.fullAddress,
+        locality: input.locality,
+        city: input.city,
+        state: input.state,
+        pincode: input.pincode,
+        latitude: input.latitude ?? null,
+        longitude: input.longitude ?? null,
+        is_default: true,
+      });
+    } else if (error) {
+      console.warn('Supabase address mirror skipped:', error.message);
+      return false;
+    }
+
+    // Best-effort sync of confirmed GPS location onto public.profiles
+    await supabase
+      .from('profiles')
+      .update({
+        latitude: input.latitude ?? null,
+        longitude: input.longitude ?? null,
+        formatted_address: resolvedFormatted,
+        city: input.city,
+        district: input.district || null,
+        state: input.state,
+        pincode: input.pincode,
+        country: input.country || 'India',
+        landmark: input.landmark || null,
+        location_updated_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', user.id);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Best-effort sync of a pending technician onboarding request to Supabase
+ * (`public.technician_profiles`) so the admin can review and approve it in Supabase.
+ */
+export async function mirrorTechnicianRequestToSupabase(input: {
+  fullName: string;
+  phone?: string;
+  email?: string;
+  gender?: string;
+  fullAddress: string;
+  serviceArea: string;
+  city: string;
+  state: string;
+  pincode: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  serviceRadiusKm: number;
+  hasShop: boolean;
+  shopName?: string;
+  shopAddress?: string;
+  shopLocation?: string;
+  shopContact?: string;
+  serviceMode: string;
+  experienceYears: number;
+  professionalDescription: string;
+  deviceSpecialization: 'mobile' | 'laptop' | 'both';
+  skills: string;
+  profileImage?: string;
+  breakTime?: string;
+  isAvailable: boolean;
+}): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const user = sessionData?.session?.user;
+    if (!user) return false;
+
+    await mirrorProfileToSupabase({
+      fullName: input.fullName,
+      phone: input.phone || null,
+      email: input.email || user.email || null,
+      gender: input.gender || null,
+      role: 'technician',
+    });
+
+    const { error } = await supabase.from('technician_profiles').upsert(
+      {
+        user_id: user.id,
+        experience_years: input.experienceYears,
+        professional_description: input.professionalDescription,
+        skills: input.skills,
+        device_specialization: input.deviceSpecialization,
+        has_shop: input.hasShop,
+        shop_name: input.shopName || null,
+        shop_address: input.shopAddress || null,
+        shop_location: input.shopLocation || null,
+        shop_contact: input.shopContact || null,
+        service_mode: input.serviceMode,
+        full_address: input.fullAddress,
+        service_area: input.serviceArea,
+        city: input.city,
+        state: input.state,
+        pincode: input.pincode,
+        latitude: input.latitude ?? 12.9716,
+        longitude: input.longitude ?? 77.5946,
+        service_radius_km: input.serviceRadiusKm,
+        profile_image: input.profileImage || null,
+        break_time: input.breakTime || null,
+        verification_status: 'pending',
+        is_available: input.isAvailable,
+        is_active: true,
+        is_demo: false,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+
+    if (error) {
+      if (!isMissingTableOrColumnError(error)) {
+        console.warn('Supabase technician request mirror skipped:', error.message);
+      }
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function mirrorTechnicianLocationToSupabase(input: {
+  fullAddress?: string;
+  formattedAddress?: string;
+  serviceArea: string;
+  district?: string;
+  city: string;
+  state: string;
+  pincode: string;
+  country?: string;
+  landmark?: string;
+  latitude: number;
+  longitude: number;
+  hasShop?: boolean;
+  shopName?: string | null;
+  shopAddress?: string | null;
+  shopLocation?: string | null;
+  shopContact?: string | null;
+  shopLatitude?: number | null;
+  shopLongitude?: number | null;
+}): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const user = sessionData?.session?.user;
+    if (!user) return false;
+    const nowIso = new Date().toISOString();
+
+    const { error } = await supabase
+      .from('technician_profiles')
+      .update({
+        full_address: input.fullAddress || input.formattedAddress || null,
+        formatted_address: input.formattedAddress || input.fullAddress || null,
+        service_area: input.serviceArea,
+        district: input.district || null,
+        city: input.city,
+        state: input.state,
+        pincode: input.pincode,
+        country: input.country || 'India',
+        landmark: input.landmark || null,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        location_updated_at: nowIso,
+        has_shop: input.hasShop ?? undefined,
+        shop_name: input.shopName ?? undefined,
+        shop_address: input.shopAddress ?? undefined,
+        shop_location: input.shopLocation ?? undefined,
+        shop_contact: input.shopContact ?? undefined,
+        shop_latitude: input.shopLatitude ?? undefined,
+        shop_longitude: input.shopLongitude ?? undefined,
+        updated_at: nowIso,
+      })
+      .eq('user_id', user.id);
+
+    if (error && isMissingTableOrColumnError(error)) {
+      await supabase
+        .from('technician_profiles')
+        .update({
+          full_address: input.fullAddress || input.formattedAddress || null,
+          service_area: input.serviceArea,
+          city: input.city,
+          state: input.state,
+          pincode: input.pincode,
+          latitude: input.latitude,
+          longitude: input.longitude,
+          has_shop: input.hasShop ?? undefined,
+          shop_name: input.shopName ?? undefined,
+          shop_address: input.shopAddress ?? undefined,
+          shop_location: input.shopLocation ?? undefined,
+          shop_contact: input.shopContact ?? undefined,
+          updated_at: nowIso,
+        })
+        .eq('user_id', user.id);
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -95,7 +415,7 @@ export async function fetchApprovedTechniciansFromSupabase(params: {
       verification_status,
       is_available,
       is_demo,
-      profiles!inner(full_name, is_demo),
+      profiles!inner(full_name, phone, is_demo),
       technician_services(id, technician_id, device_type, repair_category, supported_brands),
       technician_availability(id, technician_id, day_of_week, start_time, end_time, is_available)
     `
@@ -105,13 +425,20 @@ export async function fetchApprovedTechniciansFromSupabase(params: {
 
   if (error || !data) return null;
 
+  const filteredData = data.filter((row: any) => {
+    const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+    const isDemo = Boolean(row.is_demo || profileObj?.is_demo);
+    if (!isDemo) return true;
+    return profileObj?.phone === '+919900112233';
+  });
+
   const hasCoords =
     typeof params.lat === 'number' &&
     !Number.isNaN(params.lat) &&
     typeof params.lng === 'number' &&
     !Number.isNaN(params.lng);
 
-  let mapped: PublicTechnician[] = data.map((row: any) => {
+  let mapped: PublicTechnician[] = filteredData.map((row: any) => {
     const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
     const services = (row.technician_services || []).map((s: any) => ({
       id: s.id,

@@ -163,40 +163,12 @@ export const LandingView: React.FC<LandingViewProps> = ({
           {/* Two Prominent Role Entry CTA Cards */}
           <div id="role-selection" className="mt-16 lg:mt-20 scroll-mt-24">
             {!profile && (
-              <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-semibold text-[#0A1733]">
-                    {isLoginIntent
-                      ? 'Welcome back — choose whether you are logging in as a Customer or a Technician'
-                      : 'Choose whether you are joining FIXONIX as a Customer or a Technician'}
-                  </p>
-                </div>
-                {onChangeRoleIntent && (
-                  <div className="inline-flex items-center gap-1 p-1 bg-[#E9EFF7] rounded-xl self-start sm:self-auto">
-                    <button
-                      type="button"
-                      onClick={() => onChangeRoleIntent('signup')}
-                      className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                        !isLoginIntent
-                          ? 'bg-white text-[#0A1733] shadow-xs'
-                          : 'text-[#5A6A85] hover:text-[#0A1733]'
-                      }`}
-                    >
-                      Get Started
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onChangeRoleIntent('login')}
-                      className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                        isLoginIntent
-                          ? 'bg-white text-[#0A1733] shadow-xs'
-                          : 'text-[#5A6A85] hover:text-[#0A1733]'
-                      }`}
-                    >
-                      Login
-                    </button>
-                  </div>
-                )}
+              <div className="mb-5">
+                <p className="text-sm font-semibold text-[#0A1733]">
+                  {isLoginIntent
+                    ? 'Welcome back — choose whether you are logging in as a Customer or a Technician'
+                    : 'Choose whether you are joining FIXONIX as a Customer or a Technician'}
+                </p>
               </div>
             )}
 
@@ -604,7 +576,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               Need help? Talk directly to our team
             </h2>
             <p className="mt-2.5 text-base text-[#5A6A85]">
-              Questions about a repair complaint, account confirmation, or Twilio OTP login? Email our admin desk or send a ticket right here.
+              Questions about a repair complaint, account confirmation, or mobile OTP login? Email our admin desk or send a ticket right here.
             </p>
           </div>
 

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { auth, googleAuthProvider } from '../lib/firebase';
@@ -52,6 +52,7 @@ interface AuthContextValue {
   ) => void;
   refreshAccount: () => Promise<AccountBundleResponse | null>;
   logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -96,6 +97,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     longitude: number;
   } | null>(null);
 
+  const inFlightSyncRef = useRef<Map<string, Promise<AccountBundleResponse | null>>>(
+    new Map()
+  );
+
   const applyBundle = useCallback((bundle: AccountBundleResponse) => {
     setProfile(bundle.profile);
     setAddresses(bundle.addresses || []);
@@ -118,17 +123,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       passedUser?: SupabaseUser | null,
       preferredRole?: 'customer' | 'technician'
     ): Promise<AccountBundleResponse | null> => {
-      try {
-        const supaUser =
-          passedUser || (await supabase.auth.getUser()).data?.user || null;
-        if (!supaUser) return null;
+      const supaUser =
+        passedUser || (await supabase.auth.getUser()).data?.user || null;
+      if (!supaUser) return null;
 
-        setHasSupabaseUser(true);
-        const existing = await apiRequest<AccountBundleResponse>('/api/me');
-        if (existing?.profile) {
-          applyBundle(existing);
-          return existing;
-        }
+      const syncKey = `${supaUser.id}:${preferredRole || ''}`;
+      const activePromise = inFlightSyncRef.current.get(syncKey);
+      if (activePromise) {
+        return activePromise;
+      }
+
+      const promise = (async (): Promise<AccountBundleResponse | null> => {
+        try {
+          setHasSupabaseUser(true);
+          const existing = await apiRequest<AccountBundleResponse>('/api/me');
+          if (existing?.profile) {
+            applyBundle(existing);
+            return existing;
+          }
 
         const requestedRole =
           preferredRole ||
@@ -153,15 +165,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
         applyBundle(synced);
         return synced;
-      } catch {
-        // Fallback so Supabase users still stay signed in even if backend sync fails temporarily
-        const supaUser =
-          passedUser || (await supabase.auth.getSession()).data?.session?.user;
-        if (supaUser) {
+        } catch (err: any) {
+          const isInvalidSession =
+            err?.status === 401 &&
+            (err?.data?.code === 'SUPABASE_TOKEN_INVALID' ||
+              err?.data?.code === 'SUPABASE_TOKEN_EXPIRED');
+          if (isInvalidSession) {
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+            setHasSupabaseUser(false);
+            setProfile(null);
+            setAddresses([]);
+            setTechnicianProfile(null);
+            setSavedTechnicianIds([]);
+            return null;
+          }
           setProfile((prev) => prev || buildFallbackSupabaseProfile(supaUser));
+          return null;
+        } finally {
+          inFlightSyncRef.current.delete(syncKey);
         }
-        return null;
-      }
+      })();
+
+      inFlightSyncRef.current.set(syncKey, promise);
+      return promise;
     },
     [applyBundle]
   );
@@ -169,12 +195,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     let active = true;
 
+    const handleSessionExpired = () => {
+      if (!active) return;
+      supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      setHasSupabaseUser(false);
+      if (!auth.currentUser && !getOtpSessionToken()) {
+        setProfile(null);
+        setAddresses([]);
+        setTechnicianProfile(null);
+        setSavedTechnicianIds([]);
+      }
+    };
+    window.addEventListener('fixonix:session-expired', handleSessionExpired);
+
     supabase.auth.getSession().then(async ({ data }) => {
       if (!active) return;
       const supaUser = data?.session?.user;
       if (supaUser) {
         setHasSupabaseUser(true);
-        setProfile((prev) => prev || buildFallbackSupabaseProfile(supaUser));
         await syncSupabaseAccount(supaUser);
       }
     });
@@ -185,7 +223,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const supaUser = session?.user;
         if (supaUser) {
           setHasSupabaseUser(true);
-          setProfile((prev) => prev || buildFallbackSupabaseProfile(supaUser));
           await syncSupabaseAccount(supaUser);
         } else {
           setHasSupabaseUser(false);
@@ -221,6 +258,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => {
       active = false;
+      window.removeEventListener('fixonix:session-expired', handleSessionExpired);
       supaListener.subscription.unsubscribe();
       unsubscribeFirebase();
     };
@@ -260,6 +298,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSavedTechnicianIds([]);
   };
 
+  const deleteAccount = async () => {
+    await apiRequest<{ deleted: boolean }>('/api/me', {
+      method: 'DELETE',
+    });
+    await logout();
+  };
+
   const defaultAddress =
     addresses.find((a) => a.isDefault) || addresses[0] || null;
 
@@ -286,6 +331,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         applyOtpLoginBundle,
         refreshAccount,
         logout,
+        deleteAccount,
       }}
     >
       {children}

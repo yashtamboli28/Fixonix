@@ -1,3 +1,9 @@
+import {
+  ALL_INDIAN_LAPTOP_BRANDS,
+  ALL_INDIAN_MOBILE_BRANDS,
+  REPAIR_TIME_SLOTS,
+} from '../data/indianDevices';
+
 export type UserRole = 'customer' | 'technician' | 'admin';
 
 export type BookingStatus =
@@ -17,6 +23,16 @@ export interface UserProfile {
   gender?: string | null;
   role: UserRole;
   isDemo: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  formattedAddress?: string | null;
+  city?: string | null;
+  district?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  country?: string | null;
+  landmark?: string | null;
+  locationUpdatedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -24,13 +40,20 @@ export interface UserProfile {
 export interface CustomerAddress {
   id: string;
   customerId: string;
+  houseNo?: string | null;
+  street?: string | null;
   fullAddress?: string | null;
+  formattedAddress?: string | null;
   locality: string;
+  district?: string | null;
   city: string;
   state: string;
   pincode: string;
+  country?: string | null;
+  landmark?: string | null;
   latitude: number | null;
   longitude: number | null;
+  locationUpdatedAt?: string | null;
   isDefault: boolean;
   createdAt: string;
 }
@@ -64,14 +87,21 @@ export interface OwnTechnicianProfile {
   shopAddress?: string | null;
   shopLocation?: string | null;
   shopContact?: string | null;
+  shopLatitude?: number | null;
+  shopLongitude?: number | null;
   serviceMode: string;
   fullAddress?: string | null;
+  formattedAddress?: string | null;
   serviceArea: string;
+  district?: string | null;
   city: string;
   state: string;
   pincode: string;
+  country?: string | null;
+  landmark?: string | null;
   latitude: number;
   longitude: number;
+  locationUpdatedAt?: string | null;
   serviceRadiusKm: number;
   profileImage?: string | null;
   breakTime?: string | null;
@@ -96,6 +126,7 @@ export interface PublicTechnician {
   shopLocation?: string | null;
   serviceMode: string;
   serviceArea: string;
+  district?: string | null;
   city: string;
   state: string;
   pincode: string;
@@ -143,6 +174,9 @@ export interface CustomerBooking {
   customerAddress: string;
   customerLatitude?: number | null;
   customerLongitude?: number | null;
+  bookingAddress?: string | null;
+  bookingLatitude?: number | null;
+  bookingLongitude?: number | null;
   preferredDate: string;
   preferredTime: string;
   paymentMethod: string;
@@ -178,6 +212,9 @@ export interface TechnicianBooking {
   customerAddress: string;
   customerLatitude?: number | null;
   customerLongitude?: number | null;
+  bookingAddress?: string | null;
+  bookingLatitude?: number | null;
+  bookingLongitude?: number | null;
   preferredDate: string;
   preferredTime: string;
   paymentMethod: string;
@@ -188,6 +225,7 @@ export interface TechnicianBooking {
   updatedAt: string;
   customerName: string;
   customerPhone?: string | null;
+  customerEmail?: string | null;
 }
 
 export interface PublicReview {
@@ -224,29 +262,11 @@ export const LAPTOP_REPAIR_PROBLEMS = [
   'Other',
 ];
 
-export const POPULAR_MOBILE_BRANDS = [
-  'Samsung',
-  'Apple',
-  'OnePlus',
-  'Xiaomi',
-  'Vivo',
-  'Oppo',
-  'Realme',
-  'Motorola',
-  'Google Pixel',
-  'Nothing',
-];
+export const POPULAR_MOBILE_BRANDS = ALL_INDIAN_MOBILE_BRANDS;
 
-export const POPULAR_LAPTOP_BRANDS = [
-  'Dell',
-  'HP',
-  'Lenovo',
-  'Apple MacBook',
-  'ASUS',
-  'Acer',
-  'MSI',
-  'Microsoft Surface',
-];
+export const POPULAR_LAPTOP_BRANDS = ALL_INDIAN_LAPTOP_BRANDS;
+
+export const TIME_SLOTS_9_TO_9 = REPAIR_TIME_SLOTS;
 
 export const DAYS_OF_WEEK = [
   'Monday',

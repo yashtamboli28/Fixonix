@@ -19,23 +19,121 @@ export function getOtpSessionToken(): string | null {
   return inMemoryOtpSessionToken;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
+function clearStoredSupabaseSessions() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        toRemove.push(key);
+      }
+    }
+    toRemove.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // Ignore storage cleanup errors
+  }
+}
+
+function isJwtExpiredLocally(token: string): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded));
+    if (typeof payload?.exp !== 'number') return false;
+    return payload.exp * 1000 <= Date.now() + 5000;
+  } catch {
+    return false;
+  }
+}
+
+function readStoredSupabaseToken(): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        const token = parsed?.access_token || parsed?.currentSession?.access_token;
+        if (typeof token === 'string' && token.length > 20 && !isJwtExpiredLocally(token)) {
+          return token;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+async function getValidSupabaseToken(client: typeof primarySupabase | null): Promise<string | null> {
+  if (!client) return null;
+
+  const sessionResult = await withTimeout(
+    client.auth.getSession(),
+    4000,
+    { data: { session: null }, error: null } as any
+  );
+  const session = sessionResult?.data?.session;
+  if (!session?.access_token) {
+    return readStoredSupabaseToken();
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expiresAt = session.expires_at ?? 0;
+  if ((expiresAt > 0 && expiresAt - nowSec < 60) || isJwtExpiredLocally(session.access_token)) {
+    const refreshedResult = await withTimeout(
+      client.auth.refreshSession(),
+      5000,
+      { data: { session: null }, error: null } as any
+    );
+    const freshToken = refreshedResult?.data?.session?.access_token;
+    if (freshToken && !isJwtExpiredLocally(freshToken)) {
+      return freshToken;
+    }
+    if (isJwtExpiredLocally(session.access_token)) {
+      return null;
+    }
+  }
+  return session.access_token;
+}
+
 export async function getBearerToken(): Promise<string | null> {
   if (inMemoryOtpSessionToken) {
     return inMemoryOtpSessionToken;
   }
-  const { data: primarySession } = await primarySupabase.auth.getSession();
-  if (primarySession?.session?.access_token) {
-    return primarySession.session.access_token;
+  const primaryToken = await getValidSupabaseToken(primarySupabase);
+  if (primaryToken) {
+    return primaryToken;
   }
-  if (isSupabaseClientConfigured && supabase) {
-    const { data } = await supabase.auth.getSession();
-    if (data.session?.access_token) {
-      return data.session.access_token;
+  if (isSupabaseClientConfigured && supabase && supabase !== primarySupabase) {
+    const secondaryToken = await getValidSupabaseToken(supabase);
+    if (secondaryToken) {
+      return secondaryToken;
     }
   }
   const currentUser = auth.currentUser;
   if (currentUser) {
-    return await currentUser.getIdToken();
+    return await withTimeout(currentUser.getIdToken(), 4000, null);
   }
   return null;
 }
@@ -52,41 +150,68 @@ export async function apiRequest<T>(
         return { categories: supaCategories } as unknown as T;
       }
     }
-    if (path.startsWith('/api/technicians') && !path.startsWith('/api/technicians/')) {
-      const queryPart = path.split('?')[1] || '';
-      const sp = new URLSearchParams(queryPart);
-      const supaTechs = await fetchApprovedTechniciansFromSupabase({
-        lat: sp.get('lat') ? Number(sp.get('lat')) : undefined,
-        lng: sp.get('lng') ? Number(sp.get('lng')) : undefined,
-        deviceType: sp.get('deviceType') || undefined,
-        search: sp.get('search') || undefined,
-        availableOnly: sp.get('availableOnly') === 'true',
-        withinRadiusOnly: sp.get('withinRadiusOnly') === 'true',
-        sortBy: sp.get('sortBy') === 'experience' ? 'experience' : 'nearest',
+  }
+
+  const performFetch = async (token: string | null) => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string> | undefined),
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    try {
+      return await fetch(path, {
+        ...options,
+        headers,
+        signal: options.signal || controller.signal,
       });
-      if (supaTechs) {
-        return { technicians: supaTechs } as unknown as T;
-      }
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+
+  let token = await getBearerToken();
+  let res: Response;
+  try {
+    res = await performFetch(token);
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Request timed out. Please check your connection and try again.');
+    }
+    throw err;
+  }
+
+  // Retry once with a refreshed Supabase token if the previous token was rejected as expired/invalid
+  if (res.status === 401 && !inMemoryOtpSessionToken && token) {
+    const refreshed = await withTimeout(
+      primarySupabase.auth.refreshSession(),
+      5000,
+      { data: { session: null }, error: null } as any
+    );
+    const freshToken = refreshed?.data?.session?.access_token || null;
+    if (freshToken && freshToken !== token) {
+      token = freshToken;
+      res = await performFetch(token);
     }
   }
 
-  const token = await getBearerToken();
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
-  };
-
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  const res = await fetch(path, {
-    ...options,
-    headers,
-  });
-
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (
+      res.status === 401 &&
+      !inMemoryOtpSessionToken &&
+      (data?.code === 'SUPABASE_TOKEN_INVALID' || data?.code === 'SUPABASE_TOKEN_EXPIRED')
+    ) {
+      clearStoredSupabaseSessions();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('fixonix:session-expired', { detail: data.error })
+        );
+      }
+    }
     const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
       status?: number;
       data?: any;

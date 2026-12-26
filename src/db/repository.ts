@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, isNotNull } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   bookings,
@@ -10,7 +10,11 @@ import {
   technicianProfiles,
   technicianServices,
 } from './schema.ts';
-import { calculateHaversineKm, estimateCoordinatesFromAddress } from '../lib/geo.ts';
+import {
+  calculateHaversineKm,
+  estimateCoordinatesFromAddress,
+  normalizeIndianPhone,
+} from '../lib/geo.ts';
 import type { VerifiedIdentity } from '../middleware/auth.ts';
 
 function isAuthorizedAdminEmail(email?: string | null): boolean {
@@ -98,10 +102,11 @@ export interface DiscoverTechniciansFilter {
 
 export async function discoverApprovedTechnicians(filters: DiscoverTechniciansFilter) {
   try {
-    const techRows = await db
+    const techRowsRaw = await db
       .select({
         tech: technicianProfiles,
         userFullName: profiles.fullName,
+        userPhone: profiles.phone,
         userIsDemo: profiles.isDemo,
       })
       .from(technicianProfiles)
@@ -112,6 +117,13 @@ export async function discoverApprovedTechnicians(filters: DiscoverTechniciansFi
           eq(technicianProfiles.isActive, true)
         )
       );
+
+    // Show only real approved technicians plus the single active Demo Technician account (+919900112233)
+    const techRows = techRowsRaw.filter((r) => {
+      const isDemoAccount = Boolean(r.tech.isDemo || r.userIsDemo);
+      if (!isDemoAccount) return true;
+      return r.userPhone === DEMO_TECHNICIAN_PHONE;
+    });
 
     if (techRows.length === 0) {
       return [];
@@ -193,6 +205,7 @@ export async function discoverApprovedTechnicians(filters: DiscoverTechniciansFi
         shopLocation: tech.shopLocation,
         serviceMode: tech.serviceMode,
         serviceArea: tech.serviceArea,
+        district: tech.district,
         city: tech.city,
         state: tech.state,
         pincode: tech.pincode,
@@ -309,15 +322,51 @@ export async function getPublicTechnicianById(techId: string, lat?: number, lng?
   }
 }
 
+async function finalizeMatchedProfile(
+  found: typeof profiles.$inferSelect,
+  identity: VerifiedIdentity
+) {
+  const updates: Partial<typeof profiles.$inferInsert> = {};
+  if (isAuthorizedAdminEmail(identity.email) && found.role !== 'admin') {
+    updates.role = 'admin';
+  }
+  if (
+    (identity.authMethod === 'supabase' || identity.authMethod === 'firebase') &&
+    identity.uid &&
+    (!found.firebaseUid || found.firebaseUid.startsWith('phone:'))
+  ) {
+    updates.firebaseUid = identity.uid;
+  }
+  if (Object.keys(updates).length > 0) {
+    updates.updatedAt = new Date();
+    const [updated] = await db
+      .update(profiles)
+      .set(updates)
+      .where(eq(profiles.id, found.id))
+      .returning();
+    return updated || found;
+  }
+  return found;
+}
+
 export async function findProfileByIdentity(identity: VerifiedIdentity) {
   try {
-    if (identity.authMethod === 'phone_otp' && identity.phone) {
-      const byPhone = await db
-        .select()
-        .from(profiles)
-        .where(eq(profiles.phone, identity.phone))
-        .limit(1);
-      if (byPhone[0]) return byPhone[0];
+    const normalizedPhone = identity.phone
+      ? normalizeIndianPhone(identity.phone)
+      : '';
+
+    if (identity.authMethod === 'phone_otp' && (normalizedPhone || identity.phone)) {
+      const phoneCandidates = Array.from(
+        new Set([normalizedPhone, identity.phone].filter(Boolean) as string[])
+      );
+      if (phoneCandidates.length > 0) {
+        const byPhone = await db
+          .select()
+          .from(profiles)
+          .where(inArray(profiles.phone, phoneCandidates))
+          .limit(1);
+        if (byPhone[0]) return byPhone[0];
+      }
     }
 
     const byUid = await db
@@ -327,25 +376,34 @@ export async function findProfileByIdentity(identity: VerifiedIdentity) {
       .limit(1);
 
     if (byUid[0]) {
-      // Elevate to admin automatically if authorized owner email
-      if (isAuthorizedAdminEmail(identity.email) && byUid[0].role !== 'admin') {
-        const updated = await db
-          .update(profiles)
-          .set({ role: 'admin', updatedAt: new Date() })
-          .where(eq(profiles.id, byUid[0].id))
-          .returning();
-        return updated[0];
-      }
-      return byUid[0];
+      return await finalizeMatchedProfile(byUid[0], identity);
     }
 
-    if (identity.phone) {
-      const byPhone = await db
+    if (normalizedPhone || identity.phone) {
+      const phoneCandidates = Array.from(
+        new Set([normalizedPhone, identity.phone].filter(Boolean) as string[])
+      );
+      if (phoneCandidates.length > 0) {
+        const byPhone = await db
+          .select()
+          .from(profiles)
+          .where(inArray(profiles.phone, phoneCandidates))
+          .limit(1);
+        if (byPhone[0]) {
+          return await finalizeMatchedProfile(byPhone[0], identity);
+        }
+      }
+    }
+
+    if (identity.email && identity.email.trim()) {
+      const byEmail = await db
         .select()
         .from(profiles)
-        .where(eq(profiles.phone, identity.phone))
+        .where(ilike(profiles.email, identity.email.trim()))
         .limit(1);
-      if (byPhone[0]) return byPhone[0];
+      if (byEmail[0]) {
+        return await finalizeMatchedProfile(byEmail[0], identity);
+      }
     }
 
     return null;
@@ -376,7 +434,7 @@ export async function upsertUserProfile(
       const nextRole =
         existing.role === 'admin' || shouldBeAdmin
           ? 'admin'
-          : input.requestedRole === 'technician'
+          : existing.role === 'technician' || input.requestedRole === 'technician'
           ? 'technician'
           : existing.role;
 
@@ -388,7 +446,9 @@ export async function upsertUserProfile(
           email: input.email || identity.email || existing.email,
           gender: input.gender ?? existing.gender,
           firebaseUid:
-            identity.authMethod === 'firebase' ? identity.uid : existing.firebaseUid,
+            identity.authMethod === 'firebase' || identity.authMethod === 'supabase'
+              ? identity.uid
+              : existing.firebaseUid,
           role: nextRole,
           updatedAt: new Date(),
         })
@@ -398,16 +458,19 @@ export async function upsertUserProfile(
     }
 
     const effectiveRole = shouldBeAdmin ? 'admin' : safeRequestedRole;
-    const effectivePhone = input.phone || identity.phone || null;
+    const rawPhone = input.phone || identity.phone || null;
+    const normalized = rawPhone ? normalizeIndianPhone(rawPhone) : '';
+    const effectivePhone = /^\+91\d{10}$/.test(normalized) ? normalized : rawPhone;
+    const effectiveEmail = input.email || identity.email || null;
 
-    if (identity.authMethod === 'firebase') {
+    if (identity.authMethod === 'firebase' || !effectivePhone) {
       const inserted = await db
         .insert(profiles)
         .values({
           firebaseUid: identity.uid,
           fullName: input.fullName.trim(),
           phone: effectivePhone,
-          email: input.email || identity.email || null,
+          email: effectiveEmail,
           gender: input.gender || null,
           role: effectiveRole,
           isDemo: false,
@@ -416,7 +479,7 @@ export async function upsertUserProfile(
           target: profiles.firebaseUid,
           set: {
             fullName: input.fullName.trim(),
-            email: input.email || identity.email || null,
+            email: effectiveEmail,
             updatedAt: new Date(),
           },
         })
@@ -430,7 +493,7 @@ export async function upsertUserProfile(
         firebaseUid: identity.uid,
         fullName: input.fullName.trim(),
         phone: effectivePhone,
-        email: input.email || null,
+        email: effectiveEmail,
         gender: input.gender || null,
         role: effectiveRole,
         isDemo: false,
@@ -439,13 +502,17 @@ export async function upsertUserProfile(
         target: profiles.phone,
         set: {
           fullName: input.fullName.trim(),
-          email: input.email || null,
+          email: effectiveEmail,
+          firebaseUid: identity.uid,
           updatedAt: new Date(),
         },
       })
       .returning();
     return insertedPhone[0];
   } catch (error) {
+    // Handle concurrent request race safely by looking up the already-created profile
+    const raced = await findProfileByIdentity(identity).catch(() => null);
+    if (raced) return raced;
     console.error('Failed to upsert user profile:', error);
     throw new Error('Could not save user profile. Phone number may already be registered to another account.', {
       cause: error,
@@ -510,11 +577,17 @@ export async function getFullAccountBundle(profileId: string) {
 export async function saveCustomerLocation(
   customerId: string,
   input: {
+    houseNo?: string;
+    street?: string;
     fullAddress?: string;
+    formattedAddress?: string;
     locality: string;
+    district?: string;
     city: string;
     state?: string;
     pincode: string;
+    country?: string;
+    landmark?: string;
     latitude?: number | null;
     longitude?: number | null;
   }
@@ -533,6 +606,22 @@ export async function saveCustomerLocation(
       lng = estimated.longitude;
     }
 
+    const now = new Date();
+    const resolvedFormatted =
+      input.formattedAddress?.trim() ||
+      input.fullAddress?.trim() ||
+      [
+        input.houseNo?.trim(),
+        input.street?.trim(),
+        input.locality.trim(),
+        input.district?.trim(),
+        input.city.trim(),
+        input.state?.trim() ? `${input.state.trim()} - ${input.pincode.trim()}` : input.pincode.trim(),
+        input.country?.trim() || 'India',
+      ]
+        .filter(Boolean)
+        .join(', ');
+
     await db
       .update(customerAddresses)
       .set({ isDefault: false })
@@ -542,16 +631,41 @@ export async function saveCustomerLocation(
       .insert(customerAddresses)
       .values({
         customerId,
-        fullAddress: input.fullAddress?.trim() || `${input.locality.trim()}, ${input.city.trim()}`,
+        houseNo: input.houseNo?.trim() || null,
+        street: input.street?.trim() || null,
+        fullAddress: input.fullAddress?.trim() || resolvedFormatted,
+        formattedAddress: resolvedFormatted,
         locality: input.locality.trim(),
+        district: input.district?.trim() || null,
         city: input.city.trim(),
         state: input.state?.trim() || '',
         pincode: input.pincode.trim(),
+        country: input.country?.trim() || 'India',
+        landmark: input.landmark?.trim() || null,
         latitude: lat,
         longitude: lng,
+        locationUpdatedAt: now,
         isDefault: true,
       })
       .returning();
+
+    // Persist confirmed GPS location directly on the customer profile row too
+    await db
+      .update(profiles)
+      .set({
+        latitude: lat,
+        longitude: lng,
+        formattedAddress: resolvedFormatted,
+        city: input.city.trim(),
+        district: input.district?.trim() || null,
+        state: input.state?.trim() || '',
+        pincode: input.pincode.trim(),
+        country: input.country?.trim() || 'India',
+        landmark: input.landmark?.trim() || null,
+        locationUpdatedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(profiles.id, customerId));
 
     return inserted[0];
   } catch (error) {
@@ -597,10 +711,14 @@ export async function submitTechnicianOnboarding(
     gender?: string;
     profileImage?: string;
     fullAddress: string;
+    formattedAddress?: string;
     serviceArea: string;
+    district?: string;
     city: string;
     state: string;
     pincode: string;
+    country?: string;
+    landmark?: string;
     latitude?: number | null;
     longitude?: number | null;
     serviceRadiusKm: number;
@@ -609,6 +727,8 @@ export async function submitTechnicianOnboarding(
     shopAddress?: string;
     shopLocation?: string;
     shopContact?: string;
+    shopLatitude?: number | null;
+    shopLongitude?: number | null;
     serviceMode: string;
     experienceYears: number;
     professionalDescription: string;
@@ -650,6 +770,10 @@ export async function submitTechnicianOnboarding(
       lng = est.longitude;
     }
 
+    const now = new Date();
+    const resolvedFormatted =
+      payload.formattedAddress?.trim() || payload.fullAddress.trim();
+
     // Security rule: Initial verification status MUST be 'pending'; technician can never self-approve
     const upsertedTech = await db
       .insert(technicianProfiles)
@@ -664,14 +788,27 @@ export async function submitTechnicianOnboarding(
         shopAddress: payload.hasShop ? payload.shopAddress?.trim() || null : null,
         shopLocation: payload.hasShop ? payload.shopLocation?.trim() || null : null,
         shopContact: payload.hasShop ? payload.shopContact?.trim() || null : null,
+        shopLatitude:
+          payload.hasShop && payload.shopLatitude !== undefined && payload.shopLatitude !== null
+            ? Number(payload.shopLatitude)
+            : null,
+        shopLongitude:
+          payload.hasShop && payload.shopLongitude !== undefined && payload.shopLongitude !== null
+            ? Number(payload.shopLongitude)
+            : null,
         serviceMode: payload.serviceMode || (payload.hasShop ? 'both' : 'home_service'),
         fullAddress: payload.fullAddress.trim(),
+        formattedAddress: resolvedFormatted,
         serviceArea: payload.serviceArea.trim(),
+        district: payload.district?.trim() || null,
         city: payload.city.trim(),
         state: payload.state.trim(),
         pincode: payload.pincode.trim(),
+        country: payload.country?.trim() || 'India',
+        landmark: payload.landmark?.trim() || null,
         latitude: lat,
         longitude: lng,
+        locationUpdatedAt: now,
         serviceRadiusKm: Math.max(1, Math.min(100, Number(payload.serviceRadiusKm) || 10)),
         profileImage: payload.profileImage || null,
         breakTime: payload.breakTime?.trim() || null,
@@ -692,19 +829,32 @@ export async function submitTechnicianOnboarding(
           shopAddress: payload.hasShop ? payload.shopAddress?.trim() || null : null,
           shopLocation: payload.hasShop ? payload.shopLocation?.trim() || null : null,
           shopContact: payload.hasShop ? payload.shopContact?.trim() || null : null,
+          shopLatitude:
+            payload.hasShop && payload.shopLatitude !== undefined && payload.shopLatitude !== null
+              ? Number(payload.shopLatitude)
+              : null,
+          shopLongitude:
+            payload.hasShop && payload.shopLongitude !== undefined && payload.shopLongitude !== null
+              ? Number(payload.shopLongitude)
+              : null,
           serviceMode: payload.serviceMode || (payload.hasShop ? 'both' : 'home_service'),
           fullAddress: payload.fullAddress.trim(),
+          formattedAddress: resolvedFormatted,
           serviceArea: payload.serviceArea.trim(),
+          district: payload.district?.trim() || null,
           city: payload.city.trim(),
           state: payload.state.trim(),
           pincode: payload.pincode.trim(),
+          country: payload.country?.trim() || 'India',
+          landmark: payload.landmark?.trim() || null,
           latitude: lat,
           longitude: lng,
+          locationUpdatedAt: now,
           serviceRadiusKm: Math.max(1, Math.min(100, Number(payload.serviceRadiusKm) || 10)),
           profileImage: payload.profileImage || null,
           breakTime: payload.breakTime?.trim() || null,
           isAvailable: Boolean(payload.isAvailable),
-          updatedAt: new Date(),
+          updatedAt: now,
         },
       })
       .returning();
@@ -792,11 +942,25 @@ export async function updateTechnicianDashboardSettings(
     experienceYears?: number;
     professionalDescription?: string;
     skills?: string;
+    fullAddress?: string;
+    formattedAddress?: string;
     serviceArea?: string;
+    district?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
+    country?: string;
+    landmark?: string;
+    latitude?: number | null;
+    longitude?: number | null;
     serviceRadiusKm?: number;
     hasShop?: boolean;
     shopName?: string;
     shopAddress?: string;
+    shopLocation?: string;
+    shopContact?: string;
+    shopLatitude?: number | null;
+    shopLongitude?: number | null;
     serviceMode?: string;
     breakTime?: string;
     isAvailable?: boolean;
@@ -821,6 +985,16 @@ export async function updateTechnicianDashboardSettings(
       throw new Error('Technician profile not found.');
     }
 
+    const locationUpdated =
+      input.latitude !== undefined ||
+      input.longitude !== undefined ||
+      input.formattedAddress !== undefined ||
+      input.fullAddress !== undefined ||
+      input.city !== undefined ||
+      input.pincode !== undefined;
+
+    const now = new Date();
+
     // Notice verificationStatus and isActive are strictly omitted so technician can NEVER self-approve
     await db
       .update(technicianProfiles)
@@ -832,7 +1006,28 @@ export async function updateTechnicianDashboardSettings(
         professionalDescription:
           input.professionalDescription ?? existing.professionalDescription,
         skills: input.skills ?? existing.skills,
+        fullAddress:
+          input.fullAddress !== undefined ? input.fullAddress : existing.fullAddress,
+        formattedAddress:
+          input.formattedAddress !== undefined
+            ? input.formattedAddress
+            : existing.formattedAddress,
         serviceArea: input.serviceArea ?? existing.serviceArea,
+        district: input.district !== undefined ? input.district : existing.district,
+        city: input.city !== undefined ? input.city : existing.city,
+        state: input.state !== undefined ? input.state : existing.state,
+        pincode: input.pincode !== undefined ? input.pincode : existing.pincode,
+        country: input.country !== undefined ? input.country : existing.country,
+        landmark: input.landmark !== undefined ? input.landmark : existing.landmark,
+        latitude:
+          input.latitude !== undefined && input.latitude !== null && !Number.isNaN(Number(input.latitude))
+            ? Number(input.latitude)
+            : existing.latitude,
+        longitude:
+          input.longitude !== undefined && input.longitude !== null && !Number.isNaN(Number(input.longitude))
+            ? Number(input.longitude)
+            : existing.longitude,
+        locationUpdatedAt: locationUpdated ? now : existing.locationUpdatedAt,
         serviceRadiusKm:
           input.serviceRadiusKm !== undefined
             ? Number(input.serviceRadiusKm)
@@ -841,13 +1036,29 @@ export async function updateTechnicianDashboardSettings(
         shopName: input.shopName !== undefined ? input.shopName : existing.shopName,
         shopAddress:
           input.shopAddress !== undefined ? input.shopAddress : existing.shopAddress,
+        shopLocation:
+          input.shopLocation !== undefined ? input.shopLocation : existing.shopLocation,
+        shopContact:
+          input.shopContact !== undefined ? input.shopContact : existing.shopContact,
+        shopLatitude:
+          input.shopLatitude !== undefined
+            ? input.shopLatitude === null
+              ? null
+              : Number(input.shopLatitude)
+            : existing.shopLatitude,
+        shopLongitude:
+          input.shopLongitude !== undefined
+            ? input.shopLongitude === null
+              ? null
+              : Number(input.shopLongitude)
+            : existing.shopLongitude,
         serviceMode: input.serviceMode ?? existing.serviceMode,
         breakTime: input.breakTime !== undefined ? input.breakTime : existing.breakTime,
         isAvailable:
           input.isAvailable !== undefined ? input.isAvailable : existing.isAvailable,
         deviceSpecialization:
           input.deviceSpecialization ?? existing.deviceSpecialization,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(eq(technicianProfiles.id, existing.id));
 
@@ -934,6 +1145,9 @@ export async function createRepairBooking(
     customerAddress: string;
     customerLatitude?: number | null;
     customerLongitude?: number | null;
+    bookingAddress?: string;
+    bookingLatitude?: number | null;
+    bookingLongitude?: number | null;
     preferredDate: string;
     preferredTime: string;
   }
@@ -955,6 +1169,10 @@ export async function createRepairBooking(
       throw new Error('Selected technician is not currently verified or active.');
     }
 
+    const resolvedAddress = (input.bookingAddress || input.customerAddress).trim();
+    const resolvedLat = input.bookingLatitude ?? input.customerLatitude ?? null;
+    const resolvedLng = input.bookingLongitude ?? input.customerLongitude ?? null;
+
     const inserted = await db
       .insert(bookings)
       .values({
@@ -966,9 +1184,12 @@ export async function createRepairBooking(
         repairProblem: input.repairProblem.trim(),
         problemDescription: input.problemDescription.trim(),
         problemPhoto: input.problemPhoto || null,
-        customerAddress: input.customerAddress.trim(),
-        customerLatitude: input.customerLatitude ?? null,
-        customerLongitude: input.customerLongitude ?? null,
+        customerAddress: resolvedAddress,
+        customerLatitude: resolvedLat,
+        customerLongitude: resolvedLng,
+        bookingAddress: resolvedAddress,
+        bookingLatitude: resolvedLat,
+        bookingLongitude: resolvedLng,
         preferredDate: input.preferredDate,
         preferredTime: input.preferredTime,
         paymentMethod: 'Pay Technician Directly',
@@ -1107,21 +1328,26 @@ export async function getTechnicianAssignedBookings(profileId: string) {
         booking: bookings,
         customerName: profiles.fullName,
         customerPhone: profiles.phone,
+        customerEmail: profiles.email,
       })
       .from(bookings)
       .innerJoin(profiles, eq(bookings.customerId, profiles.id))
       .where(eq(bookings.technicianId, techRows[0].id))
       .orderBy(desc(bookings.createdAt));
 
-    return rows.map(({ booking, customerName, customerPhone }) => ({
-      ...booking,
-      customerName,
-      // Reveal customer contact phone only on active/authorized bookings
-      customerPhone:
-        booking.bookingStatus === 'Accepted' || booking.bookingStatus === 'In Progress'
-          ? customerPhone
-          : null,
-    }));
+    return rows.map(({ booking, customerName, customerPhone, customerEmail }) => {
+      const contactUnlocked =
+        booking.bookingStatus === 'Accepted' ||
+        booking.bookingStatus === 'In Progress' ||
+        booking.bookingStatus === 'Completed';
+      return {
+        ...booking,
+        customerName,
+        // Reveal customer contact phone & email once the technician accepts the request
+        customerPhone: contactUnlocked ? customerPhone : null,
+        customerEmail: contactUnlocked ? customerEmail : null,
+      };
+    });
   } catch (error) {
     console.error('Failed to fetch technician bookings:', error);
     throw new Error('Unable to load assigned repair requests.', { cause: error });
@@ -1290,3 +1516,282 @@ export async function adminToggleTechnicianActive(techId: string, isActive: bool
     throw new Error('Unable to update technician active status.', { cause: error });
   }
 }
+
+export async function deleteUserAccount(profileId: string): Promise<boolean> {
+  try {
+    const deleted = await db
+      .delete(profiles)
+      .where(eq(profiles.id, profileId))
+      .returning({ id: profiles.id });
+    return deleted.length > 0;
+  } catch (error) {
+    console.error('Failed to delete user account:', error);
+    throw new Error('Unable to delete account at the moment.', { cause: error });
+  }
+}
+
+export async function updateCustomerVerifiedPhone(profileId: string, phone: string) {
+  try {
+    const existingWithPhone = await db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.phone, phone))
+      .limit(1);
+
+    if (existingWithPhone[0] && existingWithPhone[0].id !== profileId) {
+      throw new Error('This mobile number is already linked to another FIXONIX account.');
+    }
+
+    const updated = await db
+      .update(profiles)
+      .set({ phone, updatedAt: new Date() })
+      .where(eq(profiles.id, profileId))
+      .returning();
+
+    return updated[0];
+  } catch (error: any) {
+    console.error('Failed to update verified phone:', error);
+    throw new Error(error?.message || 'Unable to save verified mobile number.', {
+      cause: error,
+    });
+  }
+}
+
+export const DEMO_TECHNICIAN_PHONE = '+919900112233';
+const DEMO_CUSTOMER_PHONE = '+919900112244';
+
+export async function ensureDemoTechnicianAccount() {
+  try {
+    // 1. Ensure Demo Technician user profile exists
+    const existingProfiles = await db
+      .select()
+      .from(profiles)
+      .where(eq(profiles.phone, DEMO_TECHNICIAN_PHONE))
+      .limit(1);
+
+    let techUser = existingProfiles[0];
+    if (!techUser) {
+      const inserted = await db
+        .insert(profiles)
+        .values({
+          firebaseUid: `phone:${DEMO_TECHNICIAN_PHONE}`,
+          fullName: 'Rajesh Sharma (Demo)',
+          phone: DEMO_TECHNICIAN_PHONE,
+          email: 'demo.technician@fixonix.in',
+          gender: 'Male',
+          role: 'technician',
+          isDemo: true,
+        })
+        .returning();
+      techUser = inserted[0];
+    }
+
+    // 2. Ensure approved Technician Workshop profile exists
+    const existingTechProfiles = await db
+      .select()
+      .from(technicianProfiles)
+      .where(eq(technicianProfiles.userId, techUser.id))
+      .limit(1);
+
+    let techProfile = existingTechProfiles[0];
+    if (!techProfile) {
+      const insertedTech = await db
+        .insert(technicianProfiles)
+        .values({
+          userId: techUser.id,
+          experienceYears: 7,
+          professionalDescription:
+            'Certified mobile and laptop repair specialist handling OLED display replacements, micro-soldering, battery swaps, and motherboard diagnostics.',
+          skills:
+            'OLED Screen Replacement, Micro-Soldering, Battery Diagnostics, Charging Port Repair, SSD/RAM Upgrades',
+          deviceSpecialization: 'both',
+          hasShop: true,
+          shopName: 'Metro Mobile & Laptop Care (Demo)',
+          shopAddress: 'Shop 14, 80 Feet Road, Koramangala 4th Block, Bengaluru',
+          shopLocation: 'Koramangala 4th Block',
+          shopContact: '+91 80 4123 9900',
+          serviceMode: 'both',
+          fullAddress: '14, 80 Feet Road, Koramangala, Bengaluru, Karnataka - 560034',
+          serviceArea: 'Koramangala & Indiranagar',
+          city: 'Bengaluru',
+          state: 'Karnataka',
+          pincode: '560034',
+          latitude: 12.9352,
+          longitude: 77.6245,
+          serviceRadiusKm: 15,
+          breakTime: '13:30 - 14:15',
+          verificationStatus: 'approved',
+          isAvailable: true,
+          isActive: true,
+          isDemo: true,
+        })
+        .returning();
+      techProfile = insertedTech[0];
+
+      await db.insert(technicianServices).values([
+        {
+          technicianId: techProfile.id,
+          deviceType: 'Mobile Phone',
+          repairCategory:
+            'Screen damage, Battery replacement, Charging port issue, Camera problem, Speaker / Mic issue, Water damage',
+          supportedBrands: 'Apple, Samsung, OnePlus, Xiaomi, Realme, Vivo',
+        },
+        {
+          technicianId: techProfile.id,
+          deviceType: 'Laptop / Desktop',
+          repairCategory:
+            'Display problem, Battery problem, Keyboard issue, Charging problem, Performance issue, SSD / RAM upgrade',
+          supportedBrands: 'Dell, HP, Lenovo, Apple MacBook, Asus, Acer',
+        },
+      ]);
+
+      await db.insert(technicianAvailability).values(
+        ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(
+          (day) => ({
+            technicianId: techProfile.id,
+            dayOfWeek: day,
+            startTime: '09:30',
+            endTime: '19:30',
+            isAvailable: true,
+          })
+        )
+      );
+    }
+
+    // 3. Seed realistic demo bookings across every status tab if none exist yet
+    const existingBookings = await db
+      .select({ id: bookings.id })
+      .from(bookings)
+      .where(eq(bookings.technicianId, techProfile.id))
+      .limit(1);
+
+    if (existingBookings.length === 0) {
+      const existingCust = await db
+        .select()
+        .from(profiles)
+        .where(eq(profiles.phone, DEMO_CUSTOMER_PHONE))
+        .limit(1);
+
+      let demoCustomer = existingCust[0];
+      if (!demoCustomer) {
+        const insertedCust = await db
+          .insert(profiles)
+          .values({
+            firebaseUid: `phone:${DEMO_CUSTOMER_PHONE}`,
+            fullName: 'Aarav Verma (Demo)',
+            phone: DEMO_CUSTOMER_PHONE,
+            email: 'demo.customer@fixonix.in',
+            gender: 'Male',
+            role: 'customer',
+            isDemo: true,
+          })
+          .returning();
+        demoCustomer = insertedCust[0];
+      }
+
+      const today = new Date();
+      const formatDate = (offsetDays: number) => {
+        const d = new Date(today.getTime() + offsetDays * 86400000);
+        return d.toISOString().split('T')[0];
+      };
+
+      await db.insert(bookings).values([
+        {
+          customerId: demoCustomer.id,
+          technicianId: techProfile.id,
+          deviceType: 'Mobile Phone',
+          deviceBrand: 'OnePlus',
+          deviceModel: '11R 5G',
+          repairProblem: 'Screen damage',
+          problemDescription:
+            'Dropped on tile floor; upper half of AMOLED display has green lines and touch is unresponsive.',
+          customerAddress: 'Flat 302, Green Park Residency, HSR Layout Sector 2, Bengaluru - 560102',
+          customerLatitude: 12.9121,
+          customerLongitude: 77.6446,
+          preferredDate: formatDate(1),
+          preferredTime: '11:00 AM - 01:00 PM',
+          paymentMethod: 'Pay Technician Directly',
+          bookingStatus: 'Pending',
+        },
+        {
+          customerId: demoCustomer.id,
+          technicianId: techProfile.id,
+          deviceType: 'Laptop / Desktop',
+          deviceBrand: 'Dell',
+          deviceModel: 'Inspiron 15 5520',
+          repairProblem: 'Battery problem',
+          problemDescription:
+            'Battery drops from 100% to 15% in under 30 minutes and shuts down randomly when unplugged.',
+          customerAddress: '12th Main, Indiranagar HAL 2nd Stage, Bengaluru - 560038',
+          customerLatitude: 12.9716,
+          customerLongitude: 77.6412,
+          preferredDate: formatDate(0),
+          preferredTime: '02:00 PM - 04:30 PM',
+          paymentMethod: 'Pay Technician Directly',
+          bookingStatus: 'Accepted',
+        },
+        {
+          customerId: demoCustomer.id,
+          technicianId: techProfile.id,
+          deviceType: 'Mobile Phone',
+          deviceBrand: 'Apple',
+          deviceModel: 'iPhone 14',
+          repairProblem: 'Charging port issue',
+          problemDescription:
+            'Charging cable disconnects unless held at an angle. Needs port cleaning or flex replacement.',
+          customerAddress: '27, 5th Cross, BTM Layout 2nd Stage, Bengaluru - 560076',
+          customerLatitude: 12.9166,
+          customerLongitude: 77.6101,
+          preferredDate: formatDate(0),
+          preferredTime: '09:30 AM - 11:30 AM',
+          paymentMethod: 'Pay Technician Directly',
+          bookingStatus: 'In Progress',
+        },
+        {
+          customerId: demoCustomer.id,
+          technicianId: techProfile.id,
+          deviceType: 'Laptop / Desktop',
+          deviceBrand: 'HP',
+          deviceModel: 'Pavilion 14',
+          repairProblem: 'Display problem',
+          problemDescription:
+            'Laptop backlight stopped working after hinge bend; external HDMI display works fine.',
+          customerAddress: 'Koramangala 6th Block, Near Bethany High, Bengaluru - 560095',
+          customerLatitude: 12.9389,
+          customerLongitude: 77.6228,
+          preferredDate: formatDate(-2),
+          preferredTime: '04:30 PM - 07:30 PM',
+          paymentMethod: 'Pay Technician Directly',
+          bookingStatus: 'Completed',
+          customerRating: 5,
+          customerReview:
+            'Fast same-day screen replacement with transparent pricing. Everything works like brand new!',
+        },
+        {
+          customerId: demoCustomer.id,
+          technicianId: techProfile.id,
+          deviceType: 'Mobile Phone',
+          deviceBrand: 'Samsung',
+          deviceModel: 'Galaxy S22',
+          repairProblem: 'Water damage',
+          problemDescription:
+            'Phone fell in water and will not power on. Requested urgent doorstep visit outside hours.',
+          customerAddress: 'Whitefield Main Road, Bengaluru - 560066',
+          customerLatitude: 12.9698,
+          customerLongitude: 77.7499,
+          preferredDate: formatDate(-1),
+          preferredTime: '09:30 AM - 11:30 AM',
+          paymentMethod: 'Pay Technician Directly',
+          bookingStatus: 'Rejected',
+        },
+      ]);
+    }
+
+    return await getFullAccountBundle(techUser.id);
+  } catch (error) {
+    console.error('Failed to provision demo technician account:', error);
+    throw new Error('Unable to start demo technician session.', { cause: error });
+  }
+}
+
+

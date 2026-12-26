@@ -103,6 +103,16 @@ export const TechnicianCard: React.FC<TechnicianCardProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-[#2B74FF]">
                       {technician.distanceKm} km away
                     </span>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={
+                        technician.withinServiceRadius
+                          ? 'font-semibold text-emerald-700'
+                          : 'font-medium text-amber-700'
+                      }
+                    >
+                      {technician.withinServiceRadius ? 'Within service area' : 'Beyond standard radius'}
+                    </span>
                   </>
                 )}
               </div>

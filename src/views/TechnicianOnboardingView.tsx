@@ -9,7 +9,13 @@ import {
   Upload,
 } from 'lucide-react';
 import { apiRequest, compressImageFile } from '../lib/api';
-import { INDIAN_CITY_COORDINATES } from '../lib/geo';
+import {
+  buildFormattedAddress,
+  detectAndReverseGeocode,
+  GpsDetectionError,
+  INDIAN_CITY_COORDINATES,
+} from '../lib/geo';
+import { mirrorTechnicianRequestToSupabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../supabaseClient';
 import { EmailConfirmationModal } from '../components/EmailConfirmationModal';
@@ -33,15 +39,17 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
     isAuthenticated,
     profile,
     syncSupabaseAccount,
+    applyOtpLoginBundle,
     refreshAccount,
   } = useAuth();
+  const [loadingDemo, setLoadingDemo] = useState(false);
 
   const [step, setStep] = useState<number>(1);
   const [submittedMessage, setSubmittedMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Step 1: Personal & Dual Auth (Twilio Mobile OTP or Email Confirmation)
+  // Step 1: Personal & Verification (Mobile OTP or Email Confirmation)
   const [authChannel, setAuthChannel] = useState<'phone' | 'email'>('phone');
   const [fullName, setFullName] = useState(profile?.fullName || '');
   const [mobileDigits, setMobileDigits] = useState(
@@ -60,13 +68,17 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
   // Step 2: Address & Location
   const [fullAddress, setFullAddress] = useState('');
   const [serviceArea, setServiceArea] = useState('');
+  const [district, setDistrict] = useState('');
   const [city, setCity] = useState('Bengaluru');
   const [stateName, setStateName] = useState('Karnataka');
   const [pincode, setPincode] = useState('560034');
+  const [country, setCountry] = useState('India');
+  const [landmark, setLandmark] = useState('');
   const [latitude, setLatitude] = useState<string>('12.9352');
   const [longitude, setLongitude] = useState<string>('77.6245');
   const [serviceRadiusKm, setServiceRadiusKm] = useState<number>(12);
   const [gpsDetecting, setGpsDetecting] = useState(false);
+  const [gpsConfirmed, setGpsConfirmed] = useState(false);
 
   // Step 3: Shop Information
   const [hasShop, setHasShop] = useState<boolean>(true);
@@ -161,7 +173,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
         `OTP request accepted for ${formattedPhone}. Check your SMS inbox and enter the 6-digit code before it expires (usually 60s).`
       );
     } catch (err: any) {
-      setError(err.message || 'Could not send Twilio SMS OTP.');
+      setError(err.message || 'Could not send verification OTP.');
     } finally {
       setSubmitting(false);
     }
@@ -182,9 +194,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
         type: 'sms',
       });
       if (verifyError) {
-        setError(
-          `${verifyError.message} — If you did not receive the SMS on +91, check Twilio Messaging Logs for trial/India DLT blocks or switch to Email Verification.`
-        );
+        setError(verifyError.message || 'Invalid or expired OTP. Please try again.');
         return;
       }
       if (!data?.session) {
@@ -262,25 +272,36 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
     }
   };
 
-  const handleDetectGps = () => {
-    if (!navigator.geolocation) {
-      setError('Geolocation is not supported by this browser. Enter coordinates or pincode manually.');
-      return;
-    }
+  const handleDetectGps = async () => {
     setGpsDetecting(true);
     setError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLatitude(pos.coords.latitude.toFixed(6));
-        setLongitude(pos.coords.longitude.toFixed(6));
-        setGpsDetecting(false);
-      },
-      () => {
-        setGpsDetecting(false);
-        setError('Could not read GPS coordinates. We will estimate coordinates from your city and pincode.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    setGpsConfirmed(false);
+    try {
+      const detected = await detectAndReverseGeocode();
+      if (detected.latitude !== null) setLatitude(detected.latitude.toFixed(6));
+      if (detected.longitude !== null) setLongitude(detected.longitude.toFixed(6));
+      if (detected.locality) setServiceArea(detected.locality);
+      if (detected.district) setDistrict(detected.district);
+      if (detected.city) setCity(detected.city);
+      if (detected.state) setStateName(detected.state);
+      if (detected.pincode) setPincode(detected.pincode);
+      if (detected.country) setCountry(detected.country);
+      if (detected.landmark) setLandmark(detected.landmark);
+      const formatted = detected.formattedAddress || buildFormattedAddress(detected);
+      if (formatted) setFullAddress(formatted);
+    } catch (err: any) {
+      if (err instanceof GpsDetectionError) {
+        if (err.latitude !== undefined) setLatitude(err.latitude.toFixed(6));
+        if (err.longitude !== undefined) setLongitude(err.longitude.toFixed(6));
+        setError(err.message);
+      } else {
+        setError(
+          'Could not read GPS coordinates. Enter your address and pincode manually below.'
+        );
+      }
+    } finally {
+      setGpsDetecting(false);
+    }
   };
 
   const toggleItem = (list: string[], item: string, setter: (v: string[]) => void) => {
@@ -305,7 +326,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
         return false;
       }
       if (!phoneVerified && !isAuthenticated) {
-        setError('Please verify your mobile number via Twilio OTP or confirm your email account before continuing.');
+        setError('Please verify your mobile number via OTP or confirm your email account before continuing.');
         return false;
       }
     }
@@ -378,10 +399,14 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
           gender: gender || undefined,
           profileImage: profileImage || undefined,
           fullAddress: fullAddress.trim(),
+          formattedAddress: fullAddress.trim(),
           serviceArea: effectiveServiceArea,
+          district: district.trim() || undefined,
           city: city.trim(),
           state: stateName.trim(),
           pincode: pincode.trim(),
+          country: country.trim() || 'India',
+          landmark: landmark.trim() || undefined,
           latitude: latitude ? Number(latitude) : null,
           longitude: longitude ? Number(longitude) : null,
           serviceRadiusKm,
@@ -404,6 +429,34 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
           breakTime: breakTime.trim() || undefined,
           isAvailable,
         }),
+      });
+
+      void mirrorTechnicianRequestToSupabase({
+        fullName: fullName.trim(),
+        phone: /^\d{10}$/.test(mobileDigits) ? formattedPhone : undefined,
+        email: email.trim() || undefined,
+        gender: gender || undefined,
+        fullAddress: fullAddress.trim(),
+        serviceArea: effectiveServiceArea,
+        city: city.trim(),
+        state: stateName.trim(),
+        pincode: pincode.trim(),
+        latitude: latitude ? Number(latitude) : null,
+        longitude: longitude ? Number(longitude) : null,
+        serviceRadiusKm,
+        hasShop,
+        shopName: hasShop ? shopName.trim() : undefined,
+        shopAddress: hasShop ? shopAddress.trim() : undefined,
+        shopLocation: hasShop ? shopLocation.trim() || serviceArea.trim() : undefined,
+        shopContact: hasShop ? shopContact.trim() : undefined,
+        serviceMode: hasShop ? 'both' : independentMode,
+        experienceYears,
+        professionalDescription: professionalDescription.trim(),
+        deviceSpecialization,
+        skills: skills.trim(),
+        profileImage: profileImage || undefined,
+        breakTime: breakTime.trim() || undefined,
+        isAvailable,
       });
 
       await refreshAccount();
@@ -462,7 +515,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-10">
-      <div className="flex items-center justify-between gap-4 mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <button
           type="button"
           onClick={() => onNavigate('landing')}
@@ -472,13 +525,46 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
           <span>Back to Home</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('customer-auth', 'technician-login')}
-          className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
-        >
-          Already registered? Technician Login
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={loadingDemo}
+            onClick={async () => {
+              setError(null);
+              setLoadingDemo(true);
+              try {
+                const res = await apiRequest<any>('/api/auth/demo-technician', {
+                  method: 'POST',
+                });
+                applyOtpLoginBundle(res.sessionToken, {
+                  profile: res.profile,
+                  addresses: res.addresses || [],
+                  technicianProfile: res.technicianProfile || null,
+                  savedTechnicianIds: res.savedTechnicianIds || [],
+                });
+                window.history.pushState({}, '', '/technician');
+                onNavigate('technician-dashboard');
+              } catch (err: any) {
+                setError(
+                  err?.message || 'Could not open demo technician dashboard.'
+                );
+              } finally {
+                setLoadingDemo(false);
+              }
+            }}
+            className="px-3.5 py-1.5 rounded-lg bg-[#0A1733] hover:bg-[#172744] text-white text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+          >
+            {loadingDemo ? 'Opening Demo...' : 'Preview Demo Dashboard'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('customer-auth', 'technician-login')}
+            className="text-xs font-semibold text-[#2B74FF] hover:underline cursor-pointer"
+          >
+            Already registered? Technician Login
+          </button>
+        </div>
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-8">
@@ -587,11 +673,11 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
               </div>
             </div>
 
-            {/* Dual Verification Box: Twilio Mobile OTP or Email Confirmation */}
+            {/* Verification Box: Mobile OTP or Email Confirmation */}
             <div className="p-4 rounded-xl border border-[#DDE5F0] bg-[#F3F6FB] space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-[#0A1733]">
-                  Account Verification (Twilio SMS OTP or Email Confirmation) *
+                  Account Verification (Mobile OTP or Email Confirmation) *
                 </div>
                 {(phoneVerified || isAuthenticated) && (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2B74FF]">
@@ -617,7 +703,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
                       }`}
                     >
                       <Smartphone className="w-3.5 h-3.5 text-[#2B74FF]" />
-                      <span>Twilio Mobile OTP</span>
+                      <span>Mobile OTP</span>
                     </button>
                     <button
                       type="button"
@@ -662,7 +748,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
                         className="w-full sm:w-auto px-4 py-2 bg-[#2B74FF] hover:bg-[#1D5FE0] text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
                       >
                         <Phone className="w-3.5 h-3.5" />
-                        <span>{otpSent ? 'Resend Twilio OTP' : 'Send Twilio SMS OTP'}</span>
+                        <span>{otpSent ? 'Resend OTP' : 'Send Verification OTP'}</span>
                       </button>
 
                       {otpNotice && (
@@ -678,7 +764,7 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
                             onChange={(e) =>
                               setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
                             }
-                            placeholder="Enter 6-digit Twilio OTP"
+                            placeholder="Enter 6-digit OTP"
                             className="flex-1 px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#C5D1E2] text-[#0A1733] rounded-lg focus:outline-none focus:border-[#2B74FF]"
                           />
                           <button
@@ -846,18 +932,70 @@ export const TechnicianOnboardingView: React.FC<TechnicianOnboardingViewProps> =
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  District
+                </label>
+                <input
+                  type="text"
+                  value={district}
+                  onChange={(e) => setDistrict(e.target.value)}
+                  placeholder="e.g. Bengaluru Urban"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Landmark <span className="font-normal text-slate-500">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={landmark}
+                  onChange={(e) => setLandmark(e.target.value)}
+                  placeholder="e.g. Near Metro Station"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Country
+                </label>
+                <input
+                  type="text"
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                  placeholder="India"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-              <button
-                type="button"
-                onClick={handleDetectGps}
-                disabled={gpsDetecting}
-                className="px-4 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <LocateFixed className="w-4 h-4" />
-                <span>
-                  {gpsDetecting ? 'Detecting GPS...' : 'Use Current GPS Location'}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleDetectGps}
+                  disabled={gpsDetecting}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#2B74FF] hover:bg-[#1D5FE0] rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <LocateFixed className="w-4 h-4" />
+                  <span>
+                    {gpsDetecting ? 'Detecting GPS & Address...' : 'Detect My Current Location'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGpsConfirmed(true)}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                    gpsConfirmed
+                      ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {gpsConfirmed ? 'Location Confirmed' : 'Confirm My Location'}
+                </button>
+              </div>
 
               <div className="flex items-center gap-3">
                 <label className="text-xs font-semibold text-slate-700">

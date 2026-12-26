@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { LocateFixed, MapPin, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import { estimateCoordinatesFromAddress, INDIAN_CITY_COORDINATES } from '../lib/geo';
+import type { StructuredGpsLocation } from '../lib/geo';
+import { mirrorAddressToSupabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { GpsLocationManager } from './GpsLocationManager';
 
 interface LocationModalProps {
   isOpen: boolean;
@@ -16,176 +18,113 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   onSaved,
 }) => {
   const { profile, defaultAddress, refreshAccount, setGuestLocation } = useAuth();
-  const [mode, setMode] = useState<'choice' | 'manual'>('choice');
-  const [gpsLoading, setGpsLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [locality, setLocality] = useState(defaultAddress?.locality || '');
-  const [city, setCity] = useState(defaultAddress?.city || 'Bengaluru');
-  const [stateName, setStateName] = useState(defaultAddress?.state || 'Karnataka');
-  const [pincode, setPincode] = useState(defaultAddress?.pincode || '560034');
-  const [fullAddress, setFullAddress] = useState(defaultAddress?.fullAddress || '');
-  const [detectedCoords, setDetectedCoords] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
-
   if (!isOpen) return null;
 
-  const findNearestKnownCity = (lat: number, lng: number) => {
-    let best = INDIAN_CITY_COORDINATES[0];
-    let bestDist = Infinity;
-    for (const c of INDIAN_CITY_COORDINATES) {
-      const d = Math.hypot(c.latitude - lat, c.longitude - lng);
-      if (d < bestDist) {
-        bestDist = d;
-        best = c;
-      }
-    }
-    return best;
-  };
-
-  const handleUseCurrentLocation = () => {
-    setError(null);
-    if (!navigator.geolocation) {
-      setError(
-        'Browser geolocation is not supported on this device. Please enter your area and pincode manually below.'
-      );
-      setMode('manual');
-      return;
-    }
-
-    setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        const nearest = findNearestKnownCity(lat, lng);
-
-        setDetectedCoords({ lat, lng });
-        const resolvedLocality = locality.trim() || 'Current GPS Area';
-        const resolvedCity = nearest.city;
-        const resolvedState = nearest.state;
-        const resolvedPin = `${nearest.pincodePrefix}001`;
-
-        try {
-          if (profile) {
-            await apiRequest('/api/customer/addresses', {
-              method: 'POST',
-              body: JSON.stringify({
-                fullAddress: fullAddress.trim() || `${resolvedLocality}, ${resolvedCity}`,
-                locality: resolvedLocality,
-                city: resolvedCity,
-                state: resolvedState,
-                pincode: /^\d{6}$/.test(pincode) ? pincode : resolvedPin,
-                latitude: lat,
-                longitude: lng,
-              }),
-            });
-            await refreshAccount();
-          } else {
-            setGuestLocation({
-              locality: resolvedLocality,
-              city: resolvedCity,
-              pincode: resolvedPin,
-              latitude: lat,
-              longitude: lng,
-            });
-          }
-          setGpsLoading(false);
-          onSaved?.();
-          onClose();
-        } catch (err: any) {
-          setGpsLoading(false);
-          setError(err.message || 'Could not store GPS coordinates. Please confirm manually.');
-          setMode('manual');
+  const initialLocation: Partial<StructuredGpsLocation> | null =
+    defaultAddress || profile?.latitude
+      ? {
+          latitude: defaultAddress?.latitude ?? profile?.latitude ?? null,
+          longitude: defaultAddress?.longitude ?? profile?.longitude ?? null,
+          houseNumber: defaultAddress?.houseNo || '',
+          street: defaultAddress?.street || '',
+          locality: defaultAddress?.locality || '',
+          district: defaultAddress?.district || profile?.district || '',
+          city: defaultAddress?.city || profile?.city || '',
+          state: defaultAddress?.state || profile?.state || '',
+          pincode: defaultAddress?.pincode || profile?.pincode || '',
+          country: defaultAddress?.country || profile?.country || 'India',
+          landmark: defaultAddress?.landmark || profile?.landmark || '',
+          formattedAddress:
+            defaultAddress?.formattedAddress ||
+            defaultAddress?.fullAddress ||
+            profile?.formattedAddress ||
+            '',
+          locationUpdatedAt:
+            defaultAddress?.locationUpdatedAt || profile?.locationUpdatedAt || null,
         }
-      },
-      () => {
-        setGpsLoading(false);
-        setError(
-          'Location permission was declined or unavailable. You can continue smoothly by entering your area, city, and pincode below.'
-        );
-        setMode('manual');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  };
+      : null;
 
-  const handleManualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleConfirmLocation = async (loc: StructuredGpsLocation) => {
     setError(null);
-
-    if (
-      !locality.trim() ||
-      !city.trim() ||
-      !stateName.trim() ||
-      !fullAddress.trim() ||
-      !/^\d{6}$/.test(pincode.trim())
-    ) {
-      setError(
-        'Please complete all required fields including state, full address, and a valid 6-digit Indian pincode.'
-      );
-      return;
-    }
-
     setSaving(true);
     try {
-      const coords =
-        detectedCoords ||
-        (() => {
-          const est = estimateCoordinatesFromAddress(locality, city, pincode);
-          return { lat: est.latitude, lng: est.longitude };
-        })();
+      const fullAddressText =
+        loc.formattedAddress ||
+        [loc.houseNumber, loc.street, loc.locality, loc.city, loc.state, loc.pincode]
+          .filter(Boolean)
+          .join(', ');
 
       if (profile) {
         await apiRequest('/api/customer/addresses', {
           method: 'POST',
           body: JSON.stringify({
-            fullAddress: fullAddress.trim(),
-            locality: locality.trim(),
-            city: city.trim(),
-            state: stateName.trim(),
-            pincode: pincode.trim(),
-            latitude: coords.lat,
-            longitude: coords.lng,
+            houseNumber: loc.houseNumber,
+            street: loc.street,
+            fullAddress: fullAddressText,
+            formattedAddress: loc.formattedAddress || fullAddressText,
+            locality: loc.locality,
+            district: loc.district,
+            city: loc.city,
+            state: loc.state,
+            pincode: loc.pincode,
+            country: loc.country || 'India',
+            landmark: loc.landmark,
+            latitude: loc.latitude,
+            longitude: loc.longitude,
           }),
+        });
+        void mirrorAddressToSupabase({
+          houseNo: loc.houseNumber,
+          street: loc.street,
+          fullAddress: fullAddressText,
+          formattedAddress: loc.formattedAddress || fullAddressText,
+          locality: loc.locality,
+          district: loc.district,
+          city: loc.city,
+          state: loc.state,
+          pincode: loc.pincode,
+          country: loc.country || 'India',
+          landmark: loc.landmark,
+          latitude: loc.latitude,
+          longitude: loc.longitude,
         });
         await refreshAccount();
       } else {
         setGuestLocation({
-          locality: locality.trim(),
-          city: city.trim(),
-          pincode: pincode.trim(),
-          latitude: coords.lat,
-          longitude: coords.lng,
+          locality: loc.locality,
+          city: loc.city,
+          pincode: loc.pincode,
+          latitude: loc.latitude ?? 12.9716,
+          longitude: loc.longitude ?? 77.5946,
         });
       }
 
-      setSaving(false);
       onSaved?.();
       onClose();
     } catch (err: any) {
+      setError(err?.message || 'Unable to save confirmed location.');
+    } finally {
       setSaving(false);
-      setError(err.message || 'Unable to save location.');
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#060F21]/70 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#060F21]/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 border border-[#DDE5F0] shadow-xl">
+      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 border border-[#DDE5F0] shadow-xl my-8">
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#DDE5F0]">
           <div>
             <h2 className="text-lg font-bold text-[#0A1733]">
-              Set your location to discover trusted repair technicians near you.
+              Set your exact GPS or service location
             </h2>
             <p className="text-xs text-[#5A6A85] mt-1">
-              Your exact street address is kept private and never displayed publicly.
+              Detect your GPS location, review or edit the address, and confirm to find nearby technicians.
             </p>
           </div>
           <button
@@ -199,167 +138,21 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         </div>
 
         {error && (
-          <div className="mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+          <div className="mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900">
             {error}
           </div>
         )}
 
-        {mode === 'choice' ? (
-          <div className="py-6 space-y-3">
-            <button
-              type="button"
-              disabled={gpsLoading}
-              onClick={handleUseCurrentLocation}
-              className="w-full flex items-center justify-between p-4 rounded-xl border border-[#2B74FF] bg-[#EAF1FF]/70 hover:bg-[#EAF1FF] text-left transition-colors cursor-pointer disabled:opacity-60"
-            >
-              <div className="flex items-center gap-3">
-                <LocateFixed className="w-5 h-5 text-[#2B74FF] shrink-0" />
-                <div>
-                  <div className="text-sm font-semibold text-[#0A1733]">
-                    {gpsLoading ? 'Detecting GPS coordinates...' : '1. Use my current location'}
-                  </div>
-                  <div className="text-xs text-[#5A6A85] mt-0.5">
-                    Automatically match nearby mobile & laptop technicians by distance
-                  </div>
-                </div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMode('manual')}
-              className="w-full flex items-center justify-between p-4 rounded-xl border border-[#DDE5F0] hover:border-[#2B74FF]/60 bg-white text-left transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-3">
-                <MapPin className="w-5 h-5 text-[#0A1733] shrink-0" />
-                <div>
-                  <div className="text-sm font-semibold text-[#0A1733]">
-                    2. Enter my location manually
-                  </div>
-                  <div className="text-xs text-[#5A6A85] mt-0.5">
-                    Enter your locality/area, city, state, address, and 6-digit pincode
-                  </div>
-                </div>
-              </div>
-            </button>
-          </div>
-        ) : (
-          <form onSubmit={handleManualSubmit} className="pt-5 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
-                  Area / Locality *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={locality}
-                  onChange={(e) => setLocality(e.target.value)}
-                  placeholder="e.g. Koramangala, Andheri West"
-                  className="w-full px-3 py-2 text-sm border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
-                  City *
-                </label>
-                <input
-                  type="text"
-                  required
-                  list="indian-cities-list"
-                  value={city}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setCity(val);
-                    const matched = INDIAN_CITY_COORDINATES.find(
-                      (c) => c.city.toLowerCase() === val.toLowerCase()
-                    );
-                    if (matched) {
-                      setStateName(matched.state);
-                    }
-                  }}
-                  placeholder="e.g. Bengaluru, Mumbai, Pune"
-                  className="w-full px-3 py-2 text-sm border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
-                />
-                <datalist id="indian-cities-list">
-                  {INDIAN_CITY_COORDINATES.map((c) => (
-                    <option key={c.city} value={c.city} />
-                  ))}
-                </datalist>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
-                  State *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={stateName}
-                  onChange={(e) => setStateName(e.target.value)}
-                  placeholder="e.g. Karnataka"
-                  className="w-full px-3 py-2 text-sm border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
-                  Pincode (6 digits) *
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={6}
-                  value={pincode}
-                  onChange={(e) => setPincode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="e.g. 560034"
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#2C3E5D] mb-1">
-                Complete Doorstep Address *
-              </label>
-              <input
-                type="text"
-                required
-                value={fullAddress}
-                onChange={(e) => setFullAddress(e.target.value)}
-                placeholder="Flat / House No., Building, Landmark"
-                className="w-full px-3 py-2 text-sm border border-[#C5D1E2] rounded-xl focus:outline-none focus:border-[#2B74FF]"
-              />
-            </div>
-
-            <div className="pt-2 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setMode('choice')}
-                className="px-3 py-2 text-xs font-semibold text-[#5A6A85] hover:text-[#0A1733] cursor-pointer"
-              >
-                Back to GPS Option
-              </button>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-sm font-medium text-[#5A6A85] hover:bg-[#F3F6FB] rounded-xl cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-5 py-2 text-sm font-semibold text-white bg-[#2B74FF] rounded-xl hover:bg-[#1D5FE0] disabled:opacity-60 cursor-pointer"
-                >
-                  {saving ? 'Saving...' : 'Save Location'}
-                </button>
-              </div>
-            </div>
-          </form>
-        )}
+        <div className="mt-5">
+          <GpsLocationManager
+            roleMode="customer"
+            buttonLabel="Use My Current Location"
+            confirmLabel="Confirm My Location"
+            initialLocation={initialLocation}
+            saving={saving}
+            onConfirmLocation={handleConfirmLocation}
+          />
+        </div>
       </div>
     </div>
   );

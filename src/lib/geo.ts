@@ -6,6 +6,49 @@ export interface CityCoordinates {
   longitude: number;
 }
 
+export interface StructuredGpsLocation {
+  latitude: number | null;
+  longitude: number | null;
+  houseNumber: string;
+  street: string;
+  locality: string;
+  city: string;
+  district: string;
+  state: string;
+  pincode: string;
+  country: string;
+  landmark: string;
+  formattedAddress: string;
+  locationUpdatedAt?: string | null;
+}
+
+export type GpsDetectionErrorCode =
+  | 'unsupported'
+  | 'offline'
+  | 'permission_denied'
+  | 'position_unavailable'
+  | 'timeout'
+  | 'geocode_failed'
+  | 'unknown';
+
+export class GpsDetectionError extends Error {
+  code: GpsDetectionErrorCode;
+  latitude?: number;
+  longitude?: number;
+
+  constructor(
+    code: GpsDetectionErrorCode,
+    message: string,
+    coords?: { latitude: number; longitude: number }
+  ) {
+    super(message);
+    this.name = 'GpsDetectionError';
+    this.code = code;
+    this.latitude = coords?.latitude;
+    this.longitude = coords?.longitude;
+  }
+}
+
 export const INDIAN_CITY_COORDINATES: CityCoordinates[] = [
   { city: 'Bengaluru', state: 'Karnataka', pincodePrefix: '560', latitude: 12.9716, longitude: 77.5946 },
   { city: 'Bangalore', state: 'Karnataka', pincodePrefix: '560', latitude: 12.9716, longitude: 77.5946 },
@@ -100,7 +143,7 @@ export function estimateCoordinatesFromAddress(
     return { latitude: matchedPin.latitude, longitude: matchedPin.longitude };
   }
 
-  // Default central India fallback (Bengaluru center) if completely unrecognized
+  // Default Bengaluru center if unrecognized
   return { latitude: 12.9716, longitude: 77.5946 };
 }
 
@@ -117,4 +160,181 @@ export function normalizeIndianPhone(rawPhone: string): string {
     return `+${justNumbers}`;
   }
   return digits.startsWith('+') ? digits : `+${justNumbers}`;
+}
+
+export function buildFormattedAddress(parts: {
+  houseNumber?: string;
+  street?: string;
+  locality?: string;
+  district?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  country?: string;
+  landmark?: string;
+}): string {
+  const cityDistrict =
+    parts.district?.trim() &&
+    parts.city?.trim() &&
+    parts.district.trim().toLowerCase() !== parts.city.trim().toLowerCase()
+      ? `${parts.city.trim()}, ${parts.district.trim()}`
+      : parts.city?.trim() || parts.district?.trim() || '';
+
+  const statePin =
+    parts.state?.trim() && parts.pincode?.trim()
+      ? `${parts.state.trim()} - ${parts.pincode.trim()}`
+      : parts.state?.trim() || parts.pincode?.trim() || '';
+
+  const list = [
+    parts.houseNumber?.trim() ? parts.houseNumber.trim() : '',
+    parts.street?.trim() || '',
+    parts.locality?.trim() || '',
+    cityDistrict,
+    statePin,
+    parts.country?.trim() || '',
+  ].filter(Boolean);
+
+  const joined = list.join(', ');
+  if (parts.landmark?.trim()) {
+    return joined ? `${joined} (Landmark: ${parts.landmark.trim()})` : parts.landmark.trim();
+  }
+  return joined;
+}
+
+export function detectHighAccuracyGps(): Promise<{ latitude: number; longitude: number }> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      reject(
+        new GpsDetectionError(
+          'offline',
+          'No internet connection detected. You can reconnect and retry GPS detection, or enter your address manually below.'
+        )
+      );
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      reject(
+        new GpsDetectionError(
+          'unsupported',
+          'Your browser does not support GPS geolocation. Please enter your complete address manually below.'
+        )
+      );
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const latitude = Number(position.coords.latitude.toFixed(6));
+        const longitude = Number(position.coords.longitude.toFixed(6));
+        resolve({ latitude, longitude });
+      },
+      (geoError) => {
+        if (geoError.code === 1) {
+          reject(
+            new GpsDetectionError(
+              'permission_denied',
+              'Location permission was denied. Enable Location access in your browser site settings and click Refresh Location, or enter your address manually below.'
+            )
+          );
+          return;
+        }
+        if (geoError.code === 2) {
+          reject(
+            new GpsDetectionError(
+              'position_unavailable',
+              'GPS signal is currently unavailable on your device. Try again near a window or enter your address manually below.'
+            )
+          );
+          return;
+        }
+        if (geoError.code === 3) {
+          reject(
+            new GpsDetectionError(
+              'timeout',
+              'GPS detection timed out before a fix was acquired. Please retry or enter your address manually below.'
+            )
+          );
+          return;
+        }
+        reject(
+          new GpsDetectionError(
+            'unknown',
+            'Unable to access device GPS right now. Please enter your address manually below.'
+          )
+        );
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 0,
+      }
+    );
+  });
+}
+
+export async function reverseGeocodeCoordinates(
+  latitude: number,
+  longitude: number
+): Promise<StructuredGpsLocation> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new GpsDetectionError(
+      'offline',
+      'GPS coordinates captured, but reverse geocoding requires an internet connection. Please complete your address manually below.',
+      { latitude, longitude }
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const response = await fetch(
+      `/api/location/reverse?lat=${encodeURIComponent(latitude)}&lng=${encodeURIComponent(longitude)}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      }
+    );
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      throw new GpsDetectionError(
+        'geocode_failed',
+        data?.error ||
+          'GPS coordinates detected, but we could not convert them into a street address automatically. Please verify or fill in the address fields below.',
+        { latitude, longitude }
+      );
+    }
+
+    return {
+      latitude,
+      longitude,
+      houseNumber: String(data.houseNumber || ''),
+      street: String(data.street || ''),
+      locality: String(data.locality || ''),
+      city: String(data.city || ''),
+      district: String(data.district || ''),
+      state: String(data.state || ''),
+      pincode: String(data.pincode || ''),
+      country: String(data.country || 'India'),
+      landmark: String(data.landmark || ''),
+      formattedAddress: String(data.formattedAddress || ''),
+    };
+  } catch (err: any) {
+    if (err instanceof GpsDetectionError) {
+      throw err;
+    }
+    throw new GpsDetectionError(
+      'geocode_failed',
+      'GPS coordinates detected, but reverse geocoding timed out or failed. Please enter or adjust your address manually below.',
+      { latitude, longitude }
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function detectAndReverseGeocode(): Promise<StructuredGpsLocation> {
+  const coords = await detectHighAccuracyGps();
+  return await reverseGeocodeCoordinates(coords.latitude, coords.longitude);
 }

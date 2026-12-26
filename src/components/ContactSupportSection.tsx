@@ -107,7 +107,7 @@ export const ContactSupportSection: React.FC<ContactSupportSectionProps> = ({
             Direct Admin Support
           </h3>
           <p className="mt-2 text-sm text-[#C5D1E2] leading-relaxed">
-            Need help with a repair booking, email or Twilio OTP verification, technician onboarding, or a complaint? Reach our admin desk directly.
+            Need help with a repair booking, email or mobile OTP verification, technician onboarding, or a complaint? Reach our admin desk directly.
           </p>
 
           <div className="mt-5 rounded-xl bg-white/6 border border-white/15 p-4">
